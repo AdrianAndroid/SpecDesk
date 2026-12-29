@@ -2,6 +2,8 @@
 
 SpecDesk 由 CLI、HTTP 和共享 core 组成。Git 仓库是唯一事实源。
 
+**当前正式基线：** [SpecDesk 0.1.0 架构归档](0.1.0-baseline.md)。
+
 ```mermaid
 flowchart LR
   CLI[CLI] --> Core[SpecDesk Core]
