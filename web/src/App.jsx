@@ -1,5 +1,5 @@
-import React, {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {useWorkspaceLayout} from './workspace-layout.js';
+import React, {useEffect,useMemo,useRef,useState} from 'react';
+import {railWidth,useWorkspaceLayout} from './workspace-layout.js';
 import {DocumentIndex} from './DocumentIndex.jsx';
 import './workspace-layout.css';
 const RequirementTerminal=React.lazy(()=>import('./RequirementTerminal.jsx'));
@@ -94,6 +94,10 @@ const schemas={
   'skeleton.create':['创建目录骨架',[['kind','目录类型','']]],
   'ai.apply':['导入并审批离线草稿',[['draft','草稿 JSON','json']]],
 };
+function WorkspaceButton({label,icon,...props}){
+  const shapes={left:<><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></>,right:<><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></>,up:<path d="m6 15 6-6 6 6"/>,down:<path d="m6 9 6 6 6-6"/>,max:<rect x="5" y="5" width="14" height="14" rx="2"/>,restore:<><path d="M9 5V3h12v12h-2"/><rect x="3" y="9" width="12" height="12" rx="2"/></>};
+  return <button type="button" className="workspace-icon" title={label} aria-label={label} {...props}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{shapes[icon]}</svg></button>;
+}
 function App(){
   const [theme,setTheme]=useState(localStorage.getItem('specdesk-theme')||'light');
   const [section,setSection]=useState(()=>{const p=new URLSearchParams(location.search);return p.has('change')?'changes':p.has('doc')?'docs':'overview';});
@@ -104,10 +108,12 @@ function App(){
   const [target,setTarget]=useState(()=>({path:new URLSearchParams(location.search).get('doc'),anchor:safeDecode(location.hash.slice(1))}));
   const [doc,setDoc]=useState(null),[selection,setSelection]=useState(null),[validation,setValidation]=useState(null),[agent,setAgent]=useState(null),[filter,setFilter]=useState('all');
   const [dialog,setDialog]=useState(null),[pending,setPending]=useState(false);
-  const [evidence,setEvidence]=useState(null),[terminalKey,setTerminalKey]=useState(null),[maxTerminal,setMaxTerminal]=useState(false);
-  const terminalOpen=Boolean(changeKey&&terminalKey===changeKey);
-  const layout=useWorkspaceLayout(terminalOpen?'terminal':'right');
-  const closeTerminal=useCallback(()=>{setTerminalKey(null);setMaxTerminal(false);},[]);
+  const [evidence,setEvidence]=useState(null),[terminalOpen,setTerminalOpen]=useState(false),[terminalStarted,setTerminalStarted]=useState(false),[maxTerminal,setMaxTerminal]=useState(false);
+  const layout=useWorkspaceLayout();
+  const [terminalToolbar,setTerminalToolbar]=useState(null);
+  const rightTitle=changeKey?'需求状态':'当前上下文';
+  const toggleSide=(side,open)=>layout.setOpen(side,!open);
+  function toggleTerminal(){if(terminalOpen)setMaxTerminal(false);else setTerminalStarted(true);setTerminalOpen(!terminalOpen);}
   const dialogRef=useRef(null);
   const boot=useRef(false);
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('specdesk-theme',theme);},[theme]);
@@ -141,7 +147,7 @@ function App(){
   useEffect(()=>{if(!changeKey||connection!=='connected')return;let live=true;setEvidence(null);api('change.evidence',{id:changeKey}).then(v=>{if(live)setEvidence(v);},()=>{});return()=>{live=false;};},[connection,changeKey,refresh]);
   useEffect(()=>{const el=dialogRef.current;if(dialog&&!el.open)el.showModal();else if(!dialog&&el?.open)el.close();},[dialog]);
   function openDoc(path,anchor='',key=changeKey) {setDoc(d=>d?.path===path?d:null);setSync('');setIssue(null);setTarget({path,anchor});history.replaceState(null,'',`?${new URLSearchParams({doc:path,...(key?{change:key}:{})})}${anchor?`#${encodeURIComponent(anchor)}`:''}`);}
-  function setPage(key){closeTerminal();setChangeKey(null);setEvidence(null);setSection(key);setDoc(null);setTarget({path:null});setSelection(null);setAgent(null);setIssue(null);setPayload([]);setBusy(true);setFilter('all');history.replaceState(null,'',location.pathname);if(key===section)setRefresh(v=>v+1);}
+  function setPage(key){setChangeKey(null);setEvidence(null);setSection(key);setDoc(null);setTarget({path:null});setSelection(null);setAgent(null);setIssue(null);setPayload([]);setBusy(true);setFilter('all');history.replaceState(null,'',location.pathname);if(key===section)setRefresh(v=>v+1);}
   function handle(e){setIssue(e);if(e.code==='DISCONNECTED'||e.code==='FORBIDDEN')setConnection('closed');}
   const perform=(op,args)=>api(op,args).then(r=>{setNotice('操作结果已更新');setValidation(r);},handle);
   const clip=(s)=>navigator.clipboard.writeText(s).then(()=>setNotice('已复制'),handle);
@@ -161,14 +167,18 @@ function App(){
   const changeFiles=(selectedChange?.files||[]).filter(p=>p.endsWith('.md')).sort((a,b)=>fileRank(a)-fileRank(b)||a.localeCompare(b));
   const specFiles=changeFiles.filter(p=>fileName(p)==='spec.md');
   const taskFile=changeFiles.find(p=>fileName(p)==='tasks.md');
-  function chooseChange(c){if(c.directory!==changeKey)closeTerminal();setSection('changes');setChangeKey(c.directory);setValidation(null);setAgent(null);const file=c.files.find(p=>p.endsWith('/proposal.md'))||c.files.find(p=>p.endsWith('.md'));if(file)openDoc(file,'',c.directory);else{setDoc(null);setTarget({path:null});history.replaceState(null,'',`?${new URLSearchParams({change:c.directory})}`);}}
+  function chooseChange(c){setSection('changes');setChangeKey(c.directory);setValidation(null);setAgent(null);const file=c.files.find(p=>p.endsWith('/proposal.md'))||c.files.find(p=>p.endsWith('.md'));if(file)openDoc(file,'',c.directory);else{setDoc(null);setTarget({path:null});history.replaceState(null,'',`?${new URLSearchParams({change:c.directory})}`);}}
   const chooseAdr=a=>{setSelection(a);openDoc(a.path);};
   const printVersions=v=><><div className="version-current"><strong>{v.projectVersion||'尚未发布'}</strong><span>当前项目版本</span></div><Rows>{v.capabilities.map(c=><Row key={c.capability} title={c.capability} sub={c.previousVersion?`上一版本 ${c.previousVersion}`:null} end={c.version}/>)}</Rows>{v.pending.length>0&&<p className="muted">待发布：{v.pending.map(c=>`${c.capability} ${c.version}`).join('、')}</p>}</>;
-  const wideTerminal=terminalOpen&&layout.rightOpen&&(maxTerminal||layout.compact);
-  return <div className={cls('layout','adjustable-layout',layout.compact&&'compact-layout',wideTerminal&&'max-terminal')} style={{'--workspace-left':`${layout.leftOpen?layout.leftSize:0}px`,'--workspace-right':`${layout.rightOpen?layout.rightSize:0}px`}}>
-    <header className="appbar"><div className="brand"><button type="button" aria-expanded={layout.leftOpen} aria-controls="workspace-sidebar" onClick={()=>layout.setOpen('left',!layout.leftOpen)}>{layout.leftOpen?'收起导航':'展开导航'}</button><span className="logo">S</span><b>SpecDesk</b><span className="divider"/><span className="repo">{summary?.repository||'Repository workspace'}</span></div><div className="bar-actions"><button type="button" aria-expanded={layout.rightOpen} aria-controls="workspace-right" onClick={()=>layout.setOpen('right',!layout.rightOpen)}>{layout.rightOpen?'收起右栏':'展开右栏'}</button><span className="local-tag"><i/>本地工作台</span><span className="branch">⌘ {summary?.git.branch||'—'}</span><button aria-label="切换主题" title="切换主题" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?'☀':'◐'}</button></div></header>
-    <nav id="workspace-sidebar" hidden={!layout.leftOpen||wideTerminal} className="sidebar" aria-label="工作区导航"><div className="eyebrow">WORKSPACE</div>{navigation.map(([key,icon,title])=><button className={cls('nav-item',key===section&&'active')} key={key} onClick={()=>setPage(key)}><span>{icon}</span>{title}</button>)}<div className="sidebar-bottom"><i/> Git 仓库 · 唯一事实源 <small>本地回环 / v0.1</small></div></nav>
-    {layout.leftOpen&&!layout.compact&&!wideTerminal&&<div className="workspace-gutter workspace-gutter-left" {...layout.gutter('left')}/>}
+  const wideTerminal=terminalOpen&&maxTerminal;
+  const sideButton=(side,open)=> <WorkspaceButton icon={side} label={`${open?'收起':'展开'}${side==='left'?'左栏':'右栏'}`} aria-expanded={open} aria-controls={`workspace-${side}`} onClick={()=>toggleSide(side,open)}/>;
+  return <div className={cls('layout','adjustable-layout',layout.compact&&'compact-layout',wideTerminal&&'max-terminal')} style={{'--workspace-left':`${layout.leftSize}px`,'--workspace-right':`${layout.rightSize}px`,'--rail-width':`${railWidth}px`,'--terminal-height':terminalOpen?`${layout.terminalHeight}px`:'29px'}}>
+    <header className="appbar"><div className="brand"><span className="logo">S</span><b>SpecDesk</b><span className="divider"/><span className="repo">{summary?.repository||'Repository workspace'}</span></div><div className="bar-actions"><span className="local-tag"><i/>本地工作台</span><span className="branch">⌘ {summary?.git.branch||'—'}</span>{summary?.githubUrl&&<a className="button github-link" href={summary.githubUrl} target="_blank" rel="noopener noreferrer" title="在 GitHub 打开仓库" aria-label="在 GitHub 打开仓库"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-.95-2.7-.95-.37-.93-.89-1.18-.89-1.18-.73-.49.06-.48.06-.48.8.06 1.23.82 1.23.82.71 1.22 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.35-1.01.08-2.11 0 0 .67-.21 2.2.82a7.66 7.66 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.43 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.96.29.25.54.73.54 1.48v2.21c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg></a>}<button aria-label="切换主题" title="切换主题" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?'☀':'◐'}</button></div></header>
+    <aside className={cls('sidebar','workspace-left',!layout.leftOpen&&'workspace-rail')}>
+      <header className="workspace-side-head">{sideButton('left',layout.leftOpen)}{layout.leftOpen&&<span className="eyebrow">工作区</span>}</header>
+      <nav id="workspace-left" hidden={!layout.leftOpen} aria-label="工作区导航">{navigation.map(([key,icon,title])=><button className={cls('nav-item',key===section&&'active')} key={key} onClick={()=>{setPage(key);if(layout.compact)layout.setOpen('left',false);}}><span>{icon}</span>{title}</button>)}<div className="sidebar-bottom"><i/> Git 仓库 · 唯一事实源 <small>本地回环 / v0.1</small></div></nav>
+    </aside>
+    {layout.leftOpen&&!layout.compact&&<div className="workspace-gutter workspace-gutter-left" {...layout.gutter('left')}/>}
     <main id="main" className="main" hidden={wideTerminal}>
       <nav className="breadcrumb" aria-label="面包屑导航">
         {section==='overview'&&!detailCrumb?<span aria-current="page">工作区 / {sectionTitle}</span>:<>
@@ -212,7 +222,7 @@ function App(){
                   :p===specFiles[0]&&<PathTip key={p} paths={specFiles}><select aria-label="选择规范" value={specFiles.includes(target.path)?target.path:''} onChange={e=>{if(e.target.value)openDoc(e.target.value);}}><option value="" disabled>规范</option>{specFiles.map(f=><option key={f} value={f}>{fileLabel(f,changeFiles)}</option>)}</select></PathTip>)}</nav>
                 {target.path&&<PathTip paths={[target.path]}><a className="button" href={rawURL(target.path)} target="_blank" rel="noopener noreferrer">查看原文 ↗</a></PathTip>}
               </div>
-              {doc?<Document doc={doc} theme={theme} open={(p,a)=>changeFiles.includes(p)?openDoc(p,a):(closeTerminal(),setChangeKey(null),setSection('docs'),openDoc(p,a,null))}/>:<Empty>{sync||'请选择一份需求文档'}</Empty>}
+              {doc?<Document doc={doc} theme={theme} open={(p,a)=>changeFiles.includes(p)?openDoc(p,a):(setChangeKey(null),setSection('docs'),openDoc(p,a,null))}/>:<Empty>{sync||'请选择一份需求文档'}</Empty>}
             </section>
           </div>:<>
           <Panel title="变更列表"><Rows>{one.map(c=><Row key={c.directory} title={c.title} sub={`${c.id} · ${formatChangeDate(c.archivedAt||c.createdAt)}`} end={<Status value={changeStatus(c)}/>} onClick={()=>chooseChange(c)}/>)}</Rows></Panel>
@@ -230,20 +240,28 @@ function App(){
       </>}
     </main>
     {layout.rightOpen&&!layout.compact&&!wideTerminal&&<div className="workspace-gutter workspace-gutter-right" {...layout.gutter('right')}/>}
-    {changeKey?<aside id="workspace-right" hidden={!layout.rightOpen} className={cls('context','workspace-detail',terminalOpen&&'terminal-pane')} aria-label={terminalOpen?'需求终端':'需求状态'}>
-      {terminalOpen?<><header className="terminal-header"><h2>需求终端</h2><div className="actions"><button onClick={closeTerminal}>返回状态</button>{!layout.compact&&<button onClick={()=>setMaxTerminal(v=>!v)}>{maxTerminal?'恢复并排':'最大化'}</button>}<button onClick={()=>layout.setOpen('right',false)}>收起</button></div></header>{selectedChange?.state==='active'&&layout.rightOpen&&<React.Suspense fallback={<Empty>正在加载终端…</Empty>}><RequirementTerminal key={changeKey} id={selectedChange.id} active={true} onEnd={closeTerminal}/></React.Suspense>}</>:<>
-        <header className="terminal-header"><h2>需求状态</h2><button onClick={()=>layout.setOpen('right',false)}>收起</button></header>
-        {selectedChange?.state==='active'&&<div className="requirement-status-block"><button onClick={()=>{setTerminalKey(changeKey);layout.setOpen('right',true);}}>打开终端</button></div>}
+    <aside hidden={wideTerminal} className={cls('context','workspace-right',!layout.rightOpen&&'workspace-rail')} aria-label={rightTitle}>
+      <header className="workspace-side-head">{layout.rightOpen&&<h2>{rightTitle}</h2>}{sideButton('right',layout.rightOpen)}</header>
+      <div id="workspace-right" hidden={!layout.rightOpen}>{changeKey?<>
               {selectedChange&&<section className="requirement-status-block"><Status value={changeStatus(selectedChange)}/><div className="requirement-progress"><strong>任务 {selectedChange.progress.completed} / {selectedChange.progress.total}</strong>{taskFile&&<PathTip paths={[taskFile]}><button onClick={()=>openDoc(taskFile)}>查看任务</button></PathTip>}</div>{selectedChange.progress.total>0&&<progress aria-label="任务进度" value={selectedChange.progress.completed} max={selectedChange.progress.total}/>}</section>}
               <section className="requirement-status-block"><h3>阶段证据</h3>{evidence?<Rows>{evidence.stages.map(s=><Row key={s.stage} title={s.stage} sub={s.summary} end={s.commit} onClick={s.path?()=>openDoc(s.path):undefined}/>)}</Rows>:<p className="muted">暂无阶段证据</p>}</section>
               {evidence?.related.length>0&&<section className="requirement-status-block"><h3>关联文档</h3>{listPaths(evidence.related)}</section>}
               {selectedChange&&<section className="requirement-status-block"><h3>治理操作</h3><div className="actions">{selectedChange.state==='active'&&<><button onClick={()=>perform('change.validate',{id:selectedChange.id})}>OpenSpec 校验</button><button onClick={()=>launch('change.archive',{id:selectedChange.id})}>预览归档</button></>}<button onClick={()=>api('git.diff').then(setValidation,handle)}>工作区 diff</button></div></section>}
-      </>}
-    </aside>:<aside id="workspace-right" hidden={!layout.rightOpen} className="context"><><div className="eyebrow">CONTEXT</div><h2>当前上下文</h2><div className="context-block"><label>仓库</label><strong>{summary?.repository||'—'}</strong><label>分支</label><code>{summary?.git.branch||'—'}</code><label>正式版本</label><strong>{summary?.versions.projectVersion||'尚未发布'}</strong></div>
+    </>:<><div className="context-block"><label>仓库</label><strong>{summary?.repository||'—'}</strong><label>分支</label><code>{summary?.git.branch||'—'}</code><label>正式版本</label><strong>{summary?.versions.projectVersion||'尚未发布'}</strong></div>
       <div className="context-block"><h3>快捷操作</h3><button onClick={()=>perform('open',{path:'.'})}>↗ 打开仓库</button><button onClick={()=>clip(quickCommand)}>⧉ 复制 CLI 命令</button><button onClick={()=>clip(`${quickCommand} --help`)}>⧉ 复制 CLI 帮助命令</button>{doc&&<><button onClick={()=>perform('open',{path:doc.path})}>↗ 打开当前文件</button><button onClick={()=>perform('open',{path:doc.path,reveal:true})}>↗ 在文件管理器中显示</button><button onClick={()=>clip(doc.path)}>⧉ 复制文件路径</button><button onClick={()=>clip(`[${doc.title}](${doc.path})`)}>⧉ 复制 Markdown 链接</button></>}</div>
       {doc?.toc.length>0&&<div className="context-block"><h3>页内目录</h3>{doc.toc.map(t=><a key={t.anchor} style={{paddingInlineStart:Math.max(0,t.level-1)*10+8}} href={`#${encodeURIComponent(t.anchor)}`}>{t.text}</a>)}</div>}
-      </>
-    </aside>}
+      </>}</div>
+    </aside>
+    <section className={cls('terminal-pane',!terminalOpen&&'terminal-collapsed')} aria-label="工作台终端">
+      {terminalOpen&&!wideTerminal&&<div className="terminal-gutter" {...layout.gutter('terminalHeight')}/>}
+      <header className="terminal-header"><h2>终端</h2><div className="terminal-tools" ref={setTerminalToolbar}/><div className="actions">
+        {terminalOpen&&<WorkspaceButton icon={wideTerminal?'restore':'max'} label={wideTerminal?'恢复终端高度':'最大化终端'} aria-pressed={wideTerminal} onClick={()=>setMaxTerminal(v=>!v)}/>}
+        <WorkspaceButton icon={terminalOpen?'down':'up'} label={terminalOpen?'收起终端':'展开终端'} aria-expanded={terminalOpen} aria-controls="workspace-terminal" disabled={connection!=='connected'&&!terminalOpen} onClick={toggleTerminal}/>
+      </div></header>
+      <div id="workspace-terminal" hidden={!terminalOpen}>
+        {terminalStarted&&connection==='connected'&&<React.Suspense fallback={<Empty>正在加载终端…</Empty>}><RequirementTerminal toolbar={terminalToolbar} expanded={terminalOpen}/></React.Suspense>}
+      </div>
+    </section>
     <dialog ref={dialogRef} onCancel={e=>{e.preventDefault();if(!pending)setDialog(null);}}>{dialog&&<form onSubmit={modalSubmit}><div className="dialog-head"><div><div className="eyebrow">REVIEW REQUIRED</div><h2>{schemas[dialog.op][0]}</h2></div><button type="button" disabled={pending} onClick={()=>setDialog(null)} aria-label="关闭弹窗">×</button></div><div className="dialog-body">{dialog.error&&<div role="alert" className="alert">{dialog.error.message}{dialog.error.details&&<pre>{JSON.stringify(dialog.error.details,null,2)}</pre>}</div>}{!dialog.plan?dialog.op==='project.init'?<><p>目标仓库：{two?.root}</p><fieldset><legend>选装 OpenSpec 的 AI 专用指令（不选也能使用）</legend>{(two?.tools||[]).map(tool=><label key={tool}><input type="checkbox" checked={(dialog.fields.tools||[]).includes(tool)} onChange={e=>revise('tools',e.target.checked?[...(dialog.fields.tools||[]),tool]:(dialog.fields.tools||[]).filter(t=>t!==tool))}/>{tool==='claude'?'Claude Code':'Codex'}</label>)}</fieldset><label><input type="checkbox" checked={!!dialog.fields.skipRules} onChange={e=>revise('skipRules',e.target.checked)}/>跳过 AGENTS.md（不改已有规则）</label></>:schemas[dialog.op][1].map(([k,title,placeholder])=><label key={k}>{title}{Array.isArray(placeholder)?<select required value={dialog.fields[k]||''} onChange={e=>revise(k,e.target.value)}><option value="">选择状态</option>{placeholder.map(s=><option key={s} value={s}>{statusName[s]}</option>)}</select>:placeholder==='json'?<textarea required rows={9} value={dialog.fields[k]||''} onChange={e=>revise(k,e.target.value)} placeholder='{"files":[…]}'/>:<input required value={dialog.fields[k]||''} onChange={e=>revise(k,e.target.value)} placeholder={placeholder}/>}</label>):<><p>下面是拟执行内容，仓库尚未被此操作修改。</p>{dialog.plan.scope&&<pre>{JSON.stringify(dialog.plan.scope,null,2)}</pre>}{dialog.plan.command&&<pre>{dialog.plan.command.join(' ')}</pre>}{dialog.plan.target&&<p>目标：{dialog.plan.target}</p>}{dialog.plan.commits&&<pre>{dialog.plan.commits}</pre>}{dialog.plan.validation&&<pre>{JSON.stringify(dialog.plan.validation,null,2)}</pre>}{dialog.plan.diff&&<pre>{dialog.plan.diff}</pre>}{dialog.plan.files?.map(f=><pre key={f.path}>{f.diff}</pre>)}</>}</div><div className="dialog-footer"><button type="button" disabled={pending} onClick={()=>dialog.plan?setDialog(d=>({...d,plan:null,error:null})):setDialog(null)}>{dialog.plan?'返回修改':'取消'}</button><button className="primary" disabled={pending}>{pending?'处理中…':dialog.plan?'确认并执行':'检查并预览'}</button></div></form>}</dialog>
   </div>;
 }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { execute, actions } from './core.mjs';
-import {serveTerminals,terminalStatus} from './terminal.mjs';
+import {serveTerminal,terminalStatus} from './terminal.mjs';
 import { allowed, assetTypes, disk, fail, failure, readDoc, success, workspace } from './repository.mjs';
 
 const build = fileURLToPath(new URL('../dist/',import.meta.url));
@@ -44,7 +44,7 @@ export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
       }
       if(u.pathname.startsWith('/api/')) {
         if(!authorized(req)) fail('FORBIDDEN','未连接到 SpecDesk 本地服务');
-        if(req.method==='GET' && u.pathname==='/api/terminal/status') return send(res,200,success(terminalStatus(w.root)));
+        if(req.method==='GET' && u.pathname==='/api/terminal/status') return send(res,200,success(terminalStatus()));
         if(req.method==='GET' && u.pathname==='/api/health') return send(res,200,success({connected:true}));
         if(req.method==='GET' && u.pathname==='/api/docs/live') {
           const doc=execute(w.root,'doc.show',{path:u.searchParams.get('path')});
@@ -88,7 +88,7 @@ export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
       return send(res,status,failure(e));
     }
   });
-  serveTerminals(server,w.root,req=>req.headers.host===new URL(origin).host && req.headers.origin===origin && req.headers['sec-fetch-site']!=='cross-site' && authorized(req));
+  serveTerminal(server,w.root,req=>req.headers.host===new URL(origin).host && req.headers.origin===origin && req.headers['sec-fetch-site']!=='cross-site' && authorized(req),touch);
   server.requestTimeout=30000;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const {port}=server.address();

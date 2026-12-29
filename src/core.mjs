@@ -221,6 +221,24 @@ function context(w, op, a) {
   const git = gitStatus(w);
   return { protocol:1, action:op, status:'provider-not-configured', changeId:c?.id || null, topic:a.topic || null, instruction:String(a.instruction||'').slice(0,2000), files, git:{ branch:git.branch,recent:git.recent,diff:c ? capture(gitDiff(w,[])).content : capture(gitDiff(w)).content }, budget:{ maxCharacters:24000, estimatedTokens:6000 }, sessions:[] };
 }
+function githubRepository(root) {
+  const remote = run(root,'git',['remote','get-url','origin'],{strict:false});
+  if (remote.exitCode!==0) return null;
+  const value = remote.stdout;
+  const scp = /^(?:[\w.-]+@)?github\.com:(.+)$/i.exec(value);
+  let pathname = scp?.[1];
+  if (!scp) {
+    try {
+      const url = new URL(value);
+      if (!['https:','ssh:'].includes(url.protocol)||url.hostname!=='github.com'||url.port) return null;
+      pathname = url.pathname.slice(1);
+    } catch { return null; }
+  }
+  const parts = /^([a-z0-9-]+)\/([a-z0-9_.-]+)\/?$/i.exec(pathname);
+  if (!parts) return null;
+  const repo = parts[2].replace(/\.git$/i,'');
+  return repo && repo!=='.' && repo!=='..' ? `https://github.com/${parts[1]}/${repo}` : null;
+}
 export function execute(root, op, a = {}, phase, token) {
   ensure(a && typeof a === 'object' && !Array.isArray(a),'INVALID_INPUT','参数必须是对象');
   const w = workspace(root);
@@ -230,7 +248,7 @@ export function execute(root, op, a = {}, phase, token) {
   switch (op) {
     case 'overview': {
       const all = changes(w), dirs = Object.entries(defaults).map(([kind]) => { const p=w.config[kind]; return {kind,path:p,exists:fs.statSync(disk(w.root,p,{missing:true}),{throwIfNoEntry:false})?.isDirectory() || false}; });
-      return { repository:path.basename(w.root), directories:dirs, versions:versions(w,all), activeChanges:all.filter(c=>c.state==='active'), adrCount:adrs(w).length, standards:standardFiles(w), git:gitStatus(w) };
+      return { repository:path.basename(w.root), githubUrl:githubRepository(w.root), directories:dirs, versions:versions(w,all), activeChanges:all.filter(c=>c.state==='active'), adrCount:adrs(w).length, standards:standardFiles(w), git:gitStatus(w) };
     }
     case 'change.list': return changes(w);
     case 'change.show': return known(changes(w),a.id);
