@@ -1,5 +1,6 @@
 import React, {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {useWorkspaceLayout} from './workspace-layout.js';
+import {DocumentIndex} from './DocumentIndex.jsx';
 import './workspace-layout.css';
 const RequirementTerminal=React.lazy(()=>import('./RequirementTerminal.jsx'));
 import {createRoot} from 'react-dom/client';
@@ -9,7 +10,7 @@ import hljs from 'highlight.js/lib/common';
 import './style.css';
 import './requirement-reader.css';
 const navigation=[['overview','◫','总览','overview'],['changes','◈','需求演进','change list'],['standards','☷','代码规范','standards list'],['architecture','◇','架构与 ADR','architecture list'],['docs','▤','文档','doc list'],['git','⌘','Git','git status'],['plugins','⬡','插件与 AI','plugin list']];
-const operations={overview:['overview','project.init.status'],changes:['change.list','version'],standards:['standards.list'],architecture:['architecture.list','adr.list'],docs:['doc.list'],git:['git.status','git.diff'],plugins:['plugin.list','ai.sessions.list']};
+const operations={overview:['overview','project.init.status'],changes:['change.list','version'],standards:['standards.list'],architecture:['architecture.list','adr.list'],docs:['doc.index'],git:['git.status','git.diff'],plugins:['plugin.list','ai.sessions.list']};
 const statusName={active:'进行中',complete:'已完成 · 待归档',archived:'已归档',proposed:'提议',accepted:'已采纳',superseded:'已替代',deprecated:'已弃用',major:'Major',minor:'Minor',patch:'Patch'};
 const assetURL=p=>`/api/files/asset?path=${encodeURIComponent(p)}`;
 const rawURL=p=>`/api/files/raw?path=${encodeURIComponent(p)}`;
@@ -221,7 +222,7 @@ function App(){
         </>}
         {!busy&&section==='standards'&&one&&<><Panel title="规范与配置" detail={one.directory}>{listPaths(one.files)}</Panel><Panel title="Lint 校验" detail="仅在信任该仓库与工具时执行。"><Rows>{one.lint.map(x=><Row key={x.name} title={x.name} sub={Array.isArray(x.command)?x.command.join(' '):x.command} end="预览命令" onClick={()=>launch('standards.validate',{name:x.name})}/>)}</Rows></Panel></>}
         {!busy&&section==='architecture'&&one&&<><Panel title="架构文档">{listPaths(one)}</Panel><Panel title="架构决策记录" action={<button className="primary" onClick={()=>launch('adr.new')}>＋ 新建 ADR</button>}><Rows>{two.map(a=><Row key={a.path} title={a.title} sub={`${a.id} · ${formatDate(a.date)}`} end={<Status value={a.status}/>} onClick={()=>chooseAdr(a)}/>)}</Rows>{selection?.status&&<div className="actions panel-actions"><button onClick={()=>launch('adr.status',{id:selection.id})}>流转 {selection.id} 的状态</button></div>}</Panel></>}
-        {!busy&&section==='docs'&&one&&<Panel title="仓库文档">{listPaths(one)}</Panel>}
+        {!busy&&section==='docs'&&one?.sources&&<Panel title="仓库文档"><DocumentIndex index={one} api={api} listPaths={listPaths} onUpdate={index=>setPayload([index])}/></Panel>}
         {!busy&&section==='git'&&one&&<><Panel title="工作区" detail={`${one.branch||'detached'} · ↑ ${one.ahead} / ↓ ${one.behind}`} action={<div className="actions"><button onClick={()=>launch('git.commit')}>预览提交</button><button onClick={()=>launch('git.push')}>预览推送</button></div>}><Rows>{one.files.map(f=><Row key={f.path} title={f.path} sub={f.previousPath} end={<Status value={f.status}/>}/>)}</Rows></Panel><Panel title="Git diff"><details open><summary>已暂存</summary><pre>{two.staged||'没有已暂存差异'}</pre></details><details><summary>未暂存</summary><pre>{two.working||'没有未暂存差异'}</pre></details></Panel><Panel title="最近提交"><Rows>{one.recent.map(c=><Row key={c.commit} title={c.title} sub={c.date} end={c.commit}/>)}</Rows></Panel></>}
         {!busy&&section==='plugins'&&one&&<><Panel title="适配器" detail="仅发现配置，不启动未经批准的插件。"><Rows>{one.plugins.map(p=><Row key={p.id} title={p.name} sub={`${p.kind} · ${p.capabilities.join(' / ')}`} end={<Status value={p.status}/>}/>)}</Rows></Panel><Panel title="离线 AI 草稿" detail="本地上下文不会上传给模型。" action={<button className="primary" onClick={()=>launch('ai.apply')}>导入草稿</button>}><div className="actions panel-actions"><button onClick={()=>api('ai.summarize-diff').then(setAgent,handle)}>组装 Git diff 上下文</button><button onClick={()=>api('ai.draft-adr').then(setAgent,handle)}>组装 ADR 上下文</button><button onClick={()=>setAgent(two)}>会话状态</button></div></Panel></>}
         {agent&&<Panel title="离线上下文" action={<button onClick={()=>clip(JSON.stringify(agent,null,2))}>复制 JSON</button>}><pre>{JSON.stringify(agent,null,2)}</pre></Panel>}

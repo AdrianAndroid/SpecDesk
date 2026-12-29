@@ -54,7 +54,91 @@ export function workspace(directory) {
   if (custom != null && (typeof custom !== 'object' || Array.isArray(custom))) fail('INVALID_CONFIG', '配置必须是 YAML 对象');
   const config = { ...defaults, lint: [], plugins: {}, ...custom };
   for (const key of Object.keys(defaults)) relative(config[key]);
-  return { root, config };
+  const scan = Object.hasOwn(config,'documentScan') ? config.documentScan : {};
+  if (!scan || typeof scan !== 'object' || Array.isArray(scan)) fail('INVALID_CONFIG','documentScan 必须是 YAML 对象');
+  const {directories = [], limit = 1000} = scan;
+  if (!Array.isArray(directories) || !validDocumentLimit(limit)) fail('INVALID_CONFIG','扫描目录必须是列表，扫描上限必须是正整数');
+  const roots = directories.map(scanPath);
+  if (new Set([defaultScanRoot({root,config}),...roots]).size !== roots.length+1) fail('INVALID_CONFIG','扫描目录不能重复');
+  return { root, config, documentScan:{directories:roots,limit} };
+}
+const reservedScanName = p => p === 'node_modules' || p === 'dist';
+const canonical = (w,p) => path.relative(fs.realpathSync.native(w.root),fs.realpathSync.native(disk(w.root,p))).split(path.sep).join('/');
+const scanExcluded = w => [...new Set([`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,w.config.standardsDir].flatMap(p=>{
+  try { return [p,canonical(w,p)]; } catch { return [p]; }
+}))];
+export const validDocumentLimit = limit => Number.isSafeInteger(limit) && limit > 0;
+export function scanPath(input) {
+  if (typeof input !== 'string') fail('INVALID_PATH','请输入仓库相对目录');
+  const p = relative(input.replace(/\/$/,''));
+  if (p.split('/').some(reservedScanName)) fail('INVALID_PATH','不扫描 node_modules 或 dist');
+  return p;
+}
+export function defaultScanRoot(w) {
+  const p = w.config.openspecDir;
+  try { return scanPath(canonical(w,p)); } catch { return p; }
+}
+export function scanDirectory(w, p, excluded = scanExcluded(w)) {
+  if (excluded.some(dir=>inside(p,dir))) return 'excluded';
+  try {
+    const s = fs.lstatSync(disk(w.root,p));
+    return s.isDirectory() && scanPath(canonical(w,p))===p ? 'available' : 'invalid';
+  } catch (e) {
+    if (e.code === 'NOT_FOUND' || e.code === 'ENOENT' || e.code === 'ENOTDIR') return 'missing';
+    if (e.code === 'INVALID_PATH' || e.code === 'EACCES' || e.code === 'EPERM') return 'invalid';
+    throw e;
+  }
+}
+export function documentIndex(w, {legacy = true} = {}) {
+  const {directories,limit} = w.documentScan;
+  const excluded = scanExcluded(w);
+  const sources = [defaultScanRoot(w),...directories].map((p,i)=>({path:p,default:i===0,status:scanDirectory(w,p,excluded)}));
+  const entries = ['README.md','AGENTS.md'].filter(p=>fs.lstatSync(path.join(w.root,p),{throwIfNoEntry:false})?.isFile());
+  const found = new Set(), visited = new Set();
+  let remaining = 50000, partial = false, truncated = false;
+  // Bound traversal independently of the user-selected result limit.
+  function visit(dir, depth, accept, seen) {
+    if (excluded.some(p=>inside(dir,p)) || seen.has(dir)) return false;
+    if (depth > 20) { partial = true; return false; }
+    let children;
+    try { children = fs.readdirSync(disk(w.root,dir),{withFileTypes:true}); }
+    catch (e) {
+      if (['NOT_FOUND','ENOENT','ENOTDIR','INVALID_PATH','EACCES','EPERM'].includes(e.code)) { partial = true; return false; }
+      throw e;
+    }
+    children.sort((a,b)=>a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const ent of children) {
+      if (remaining-- <= 0) { partial = true; return true; }
+      if (ent.name.startsWith('.') || reservedScanName(ent.name) || /[\\\x00-\x1f:]/u.test(ent.name)) continue;
+      const p = `${dir}/${ent.name}`;
+      if (excluded.some(d=>inside(p,d))) continue;
+      if (ent.isDirectory()) { if (visit(p,depth+1,accept,seen)) return true; }
+      else if (ent.isFile() && /\.md$/i.test(ent.name) && accept(p)) return true;
+    }
+    seen.add(dir);
+    return false;
+  }
+  for (const s of sources) {
+    if (s.status !== 'available') continue;
+    if (visit(s.path,0,p=>{
+      if (found.has(p)) return false;
+      if (found.size === limit) { truncated = true; return true; }
+      found.add(p);
+      return false;
+    },visited)) break;
+  }
+  let legacyDirectory = null;
+  const covered = p => sources.some(s=>s.status==='available' && inside(p,s.path));
+  if (legacy && !covered(w.config.docsDir) && scanDirectory(w,w.config.docsDir)==='available') {
+    const indexPartial = partial;
+    visit(w.config.docsDir,0,p=>{
+      if (covered(p)) return false;
+      legacyDirectory = w.config.docsDir;
+      return true;
+    },new Set(sources.filter(s=>s.status==='available').map(s=>s.path)));
+    partial = indexPartial;
+  }
+  return { paths:[...entries,...found], sources, limit, count:found.size, truncated, partial, legacyDirectory };
 }
 export function walk(root, dir, extensions = /\.md$/i) {
   const files = [];
@@ -82,11 +166,22 @@ export function splitDocument(raw) {
 }
 export const assetTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const lintFiles = ['.eslintrc', '.eslintrc.json', '.eslintrc.yml', '.eslintrc.js', '.swiftlint.yml', '.ruff.toml', 'eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', 'pyproject.toml', 'ruff.toml', 'standards.lock.json'];
+function inScanScope(w,p) {
+  if (p.split('/').some(reservedScanName)) return false;
+  const roots = [defaultScanRoot(w),...(w.documentScan?.directories||[])];
+  if (!roots.some(dir=>inside(p,dir))) return false;
+  const excluded = scanExcluded(w);
+  if (excluded.some(dir=>inside(p,dir))) return false;
+  // Use the same on-disk spelling and symlink checks for additional read roots.
+  try { if (canonical(w,p)!==p) return false; }
+  catch (e) { if (e.code!=='NOT_FOUND') throw e; }
+  return roots.some(dir=>inside(p,dir) && scanDirectory(w,dir,excluded)==='available');
+}
 export function allowed(w, p, { asset = false } = {}) {
   const explicitlyListed = lintFiles.includes(p);
   // Lint configuration dotfiles are explicitly allowlisted at the root only.
   if (!explicitlyListed) relative(p);
-  const inDocs = Object.keys(defaults).some(k => inside(p, w.config[k]));
+  const inDocs = Object.keys(defaults).some(k => inside(p, w.config[k])) || (!explicitlyListed && inScanScope(w,p));
   if (asset ? !(inDocs && assetTypes[path.extname(p).toLowerCase()]) : !(explicitlyListed || ['AGENTS.md', 'README.md', 'specdesk.config.yml'].includes(p) || (inDocs && /\.md$/i.test(p)))) fail('INVALID_PATH', '路径不在允许的仓库文档范围内');
   return p;
 }

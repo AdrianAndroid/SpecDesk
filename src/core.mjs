@@ -8,7 +8,7 @@ import { createPublication } from './publication.mjs';
 import { initDisk, projectPlan, projectStatus } from './project-init.mjs';
 import { runOpenSpec } from './openspec.mjs';
 import { discussions, stageEvidence } from './discussions.mjs';
-import { adrs, adrStatuses, allowed, architectureFiles, changeId, changes, checkDoc, defaults, disk, document, fail, gitStatus, readDoc, run, standardFiles, versions, walk, workspace } from './repository.mjs';
+import { adrs, adrStatuses, allowed, architectureFiles, changeId, changes, checkDoc, defaultScanRoot, defaults, disk, document, documentIndex, fail, gitStatus, readDoc, run, scanDirectory, scanPath, standardFiles, validDocumentLimit, versions, walk, workspace } from './repository.mjs';
 
 const hash = x => createHash('sha256').update(x).digest('hex');
 const ensure = (test, code, message) => { if (!test) fail(code, message); };
@@ -18,7 +18,7 @@ const label = (value, field, max = 200) => {
 };
 const meta = (data, content) => `---\n${yaml.stringify(data)}---\n\n${content}`;
 const known = (rows, id) => rows.find(c => c.id === id || c.directory === id) || fail('NOT_FOUND', `未找到 ${id}`);
-export const actions = ['project.init','change.new','change.archive','adr.new','adr.status','git.commit','git.push','standards.validate','skeleton.create','ai.apply'];
+export const actions = ['project.init','doc.scan.configure','change.new','change.archive','adr.new','adr.status','git.commit','git.push','standards.validate','skeleton.create','ai.apply'];
 const slots = ['overview.widget','change.detail.panel','adr.detail.panel','standards.detail.panel','architecture.detail.panel','command.palette.action'];
 export const adapterContract = { protocol: 1, request: ['action','context','instruction'], response: ['files','validation','summary','sessionId'], transports: ['cli','http','mcp'], slots };
 const lintEntries = w => Array.isArray(w.config.lint) ? w.config.lint : [];
@@ -35,10 +35,46 @@ function filePreview(w, p, content, previous = null, resolve = disk) {
   if (previous === null && fs.lstatSync(abs,{throwIfNoEntry:false})) fail('ALREADY_EXISTS', `${p} 已存在`);
   return { path: p, previous, content, diff: createTwoFilesPatch(previous === null ? '/dev/null' : `a/${p}`, `b/${p}`, previous ?? '', content) };
 }
+function scanPlan(w, a) {
+  const {directories,limit} = w.documentScan;
+  const next = {directories:[...directories],limit};
+  if (a.mode === 'limit') {
+    ensure(validDocumentLimit(a.limit),'INVALID_INPUT','扫描文档上限必须是正整数');
+    ensure(a.limit!==limit,'NO_CHANGES','扫描文档上限未改变');
+    next.limit = a.limit;
+  } else if (a.mode === 'add' || a.mode === 'remove') {
+    const p = scanPath(a.path);
+    ensure(p!==defaultScanRoot(w),'INVALID_INPUT','默认扫描目录不可添加或移除');
+    if (a.mode === 'add') {
+      ensure(!directories.includes(p),'ALREADY_EXISTS','目录已在扫描列表中');
+      ensure(scanDirectory(w,p)==='available','INVALID_PATH','请选择仓库内存在的真实目录，且不属于专属栏目');
+      next.directories.push(p);
+    } else {
+      ensure(directories.includes(p),'NOT_FOUND','目录不在自定义扫描列表中');
+      next.directories = directories.filter(dir=>dir!==p);
+    }
+  } else fail('INVALID_INPUT','未知扫描设置操作');
+  const filename = 'specdesk.config.yml';
+  const file = disk(w.root,filename,{missing:true});
+  const previous = fs.lstatSync(file,{throwIfNoEntry:false}) ? readDoc(w,filename) : null;
+  const config = yaml.parseDocument(previous ?? '{}');
+  if (config.contents == null || config.toJSON() == null) config.contents = config.createNode({});
+  if (a.mode === 'limit') config.setIn(['documentScan','limit'],next.limit);
+  else if (a.mode === 'add') {
+    const list = config.getIn(['documentScan','directories'],true);
+    if (yaml.isSeq(list)) list.add(next.directories.at(-1));
+    else config.setIn(['documentScan','directories'],next.directories);
+  } else config.deleteIn(['documentScan','directories',directories.indexOf(scanPath(a.path))]);
+  const before = documentIndex(w,{legacy:false}), after = documentIndex({...w,documentScan:next},{legacy:false});
+  const oldPaths = new Set(before.paths), newPaths = new Set(after.paths);
+  const index = { oldLimit:limit, newLimit:next.limit, added:after.paths.filter(p=>!oldPaths.has(p)), removed:before.paths.filter(p=>!newPaths.has(p)), truncated:after.truncated, partial:before.partial||after.partial };
+  return { index, files:[filePreview(w,filename,config.toString(),previous)], inputs:{before,after} };
+}
 function makePlan(w, op, a) {
   const today = new Date().toISOString().slice(0,10);
   switch (op) {
     case 'project.init': return projectPlan(w,a,filePreview);
+    case 'doc.scan.configure': return scanPlan(w,a);
     case 'change.new': {
       const id = changeId(a.id), title = label(a.title,'标题'), base = `${w.config.openspecDir}/changes/${id}`;
       ensure(!fs.existsSync(disk(w.root,base,{ missing:true })), 'ALREADY_EXISTS', `${base} 已存在`);
@@ -212,7 +248,8 @@ export function execute(root, op, a = {}, phase, token) {
     case 'adr.list': return adrs(w);
     case 'adr.show': return known(adrs(w),a.id);
     case 'architecture.list': return architectureFiles(w);
-    case 'doc.list': return [...new Set([...['README.md','AGENTS.md'].filter(p=>fs.lstatSync(path.join(w.root,p),{throwIfNoEntry:false})?.isFile()),...walk(w.root,w.config.docsDir),...walk(w.root,`${w.config.openspecDir}/specs`)])];
+    case 'doc.list': return documentIndex(w,{legacy:false}).paths;
+    case 'doc.index': return documentIndex(w);
     case 'doc.show': return document(w,a.path);
     case 'doc.toc': return document(w,a.path).toc;
     case 'doc.check': return checkDoc(w,a.path);

@@ -25,6 +25,7 @@ npm run build
 | `standards list/validate` | 规范、lint 配置和校验结果 |
 | `adr list/show/new/status` | ADR 列表、详情、骨架、状态流转 |
 | `architecture list` / `doc list/show/toc/check` | 架构和文档 |
+| `doc scan show/add/remove/limit` | 查看索引范围，或预览变更扫描目录和全局上限 |
 | `git status/diff/commit/push` | Git 状态、diff、提交暂存区、推送已跟踪分支 |
 | `plugin list` / `ai refine/review/draft-adr/summarize-diff/sessions list/apply` | 适配器和离线 AI 草稿 |
 | `skeleton <kind>` / `open <path>` | 缺失目录骨架、系统默认应用或 Finder |
@@ -44,6 +45,17 @@ specdesk project init --yes --confirm <预览中的-token>
 也可在 Web「总览 → 初始化 SpecDesk」预览并确认。新接入默认用 `openspec/specdesk/{standards,architecture,adr}`，不碰项目原有 `docs/`。已有配置或旧治理目录继续沿用。没有真实架构记录时不生成快照。`AGENTS.md` 仅追加治理规则区块，可用 `--skip-rules` 跳过；选用 Claude Code 或 Codex 时，通过 `--tools claude,codex` 选装，预览和确认时使用相同选项。
 
 外部 AI 从目标仓库的 `AGENTS.md` 获取规则，可用 `specdesk change validate <变更 ID>` 运行严格校验。不安装 AI 专用指令也可以正常工作。
+
+## 文档扫描
+
+在 Web 的「文档 → 管理扫描目录」中添加、移除目录或修改上限，预览并确认后才会写入项目配置。默认扫描 `openspecDir`，排除变更（含归档）、架构、ADR 和代码规范，最多收录 1,000 篇；根目录 `README.md` 和 `AGENTS.md` 不占额度。旧 `docsDir` 不再自动加入索引，已有文件和读取权限不变，需要时手动添加原目录。
+
+CLI 可用 `specdesk doc scan show` 查看范围与截断状态。以添加 `docs/` 为例：
+
+```bash
+specdesk doc scan add docs --json
+specdesk doc scan add docs --yes --confirm <预览返回的token>
+```
 
 ## 仓库约定
 

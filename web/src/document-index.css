@@ -1,0 +1,11 @@
+.scan-grid{display:grid;grid-template-columns:minmax(145px,28%) minmax(0,1fr);min-width:0}
+.scan-folders{display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:12px;border-right:1px solid var(--border);min-width:0}
+.scan-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding-bottom:8px}
+.scan-heading h3{margin:0;overflow-wrap:anywhere}.scan-heading small{color:var(--muted)}
+.scan-folders>button{text-align:left;overflow-wrap:anywhere;border-color:transparent}
+.scan-folders>button[aria-pressed=true]{background:var(--accent-bg);border-color:var(--border);font-weight:600}
+.scan-folders>button small{display:block;color:var(--muted)}
+.scan-results{min-width:0;padding:12px}.scan-results .row small,.scan-results .row strong{overflow-wrap:anywhere;white-space:normal}
+.scan-message{margin:12px;padding:9px 12px;background:var(--accent-bg);border-radius:6px;overflow-wrap:anywhere}
+.scan-settings{display:grid;gap:8px;margin-bottom:16px}.scan-settings>div{display:flex;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}.scan-settings button{flex:none}
+@media(max-width:560px){.scan-grid{grid-template-columns:minmax(0,1fr)}.scan-folders{border-right:0;border-bottom:1px solid var(--border)}}

@@ -3,6 +3,10 @@ adrDir: docs/adr
 standardsDir: docs/standards
 architectureDir: docs/architecture
 docsDir: docs
+# 可选：默认扫描 openspecDir，directories 只列额外的仓库相对目录。
+documentScan:
+  directories: []
+  limit: 1000
 lint:
   - name: eslint
     command: [eslint, '.', '--format', json]

@@ -15,18 +15,22 @@ function pretty(op,data) {
   if(op==='git.status') return [`分支：${data.branch || 'detached'}  ahead ${data.ahead} / behind ${data.behind}`,...data.files.map(f=>`${f.status} ${f.path}`),...data.recent.map(c=>`${c.commit} ${c.title}`)].join('\n');
   if(op==='overview') return [`${data.repository} · ${data.git.branch || 'detached'}`,`正式版本：${data.versions.projectVersion || '未发布'} · 进行中：${data.activeChanges.length} · ADR：${data.adrCount} · 规范文件：${data.standards.files.length}`,...data.directories.filter(d=>!d.exists).map(d=>`未找到 ${d.path} → specdesk skeleton ${d.kind} --dry-run`)].join('\n');
   if(['change.list','adr.list'].includes(op)) return data.map(d=>`${d.id}  ${d.state || d.status || '—'}  ${d.title}`).join('\n') || '没有记录';
-  if(data?.token) return [`预览：${op}`, ...(data.command?[data.command.join(' ')]:[]), ...(data.scope?[`影响：${JSON.stringify(data.scope)}`]:[]), ...(data.diff?[data.diff]:[]), ...(data.files||[]).map(f=>f.diff), '没有改动；核对后使用 --yes 执行。'].join('\n');
+  if(op==='doc.list') {
+    const {paths,limit,truncated,partial,legacyDirectory}=data;
+    return [...paths,...(truncated?[`已达到 ${limit} 篇收录上限，可用 specdesk doc scan limit 调整。`]:[]),...(partial?['已触及遍历保护或目录无法读取，索引可能不完整。']:[]),...(legacyDirectory?[`旧目录 ${legacyDirectory}/ 中还有未纳入扫描的文档，可通过 specdesk doc scan add 手动添加。`]:[])].join('\n');
+  }
+  if(data?.token) return [`预览：${op}`, ...(data.index?[`扫描上限：${data.index.oldLimit} → ${data.index.newLimit}`,`索引变化：新增 ${data.index.added.length} 篇，移出 ${data.index.removed.length} 篇（不删除文件）`,...data.index.added.map(p=>`+ ${p}`),...data.index.removed.map(p=>`- ${p}`),...(data.index.truncated?['新索引达到收录上限。']:[]),...(data.index.partial?['已触及遍历保护或目录无法读取，索引可能不完整。']:[])]:[]), ...(data.command?[data.command.join(' ')]:[]), ...(data.scope?[`影响：${JSON.stringify(data.scope)}`]:[]), ...(data.diff?[data.diff]:[]), ...(data.files||[]).map(f=>f.diff), '没有改动；核对后使用 --yes 执行。'].join('\n');
   return JSON.stringify(data,null,2);
 }
 function report(op,data) { console.log(program.opts().json ? JSON.stringify(success(data),null,2) : pretty(op,data)); }
 function invoke(op,args,opts={}) {
   const root=program.opts().repo;
   if(opts.yes && opts.dryRun) fail('INVALID_INPUT','--yes 与 --dry-run 不能同时使用');
-  if(op==='project.init' && opts.yes && !opts.confirm) fail('INVALID_INPUT','请先用 --json 预览，再以 --yes --confirm <token> 确认');
+  if(['project.init','doc.scan.configure'].includes(op) && opts.yes && !opts.confirm) fail('INVALID_INPUT','请先用 --json 预览，再以 --yes --confirm <token> 确认');
   let result;
   if(opts.yes&&opts.confirm) result=execute(root,op,args,'apply',opts.confirm);
   else {
-    result=execute(root,op,args);
+    result=execute(root,op==='doc.list'&&!program.opts().json?'doc.index':op,args);
     if(opts.yes) result=execute(root,op,args,'apply',result.token);
   }
   report(op,result);
@@ -69,6 +73,10 @@ const adr=group('adr','架构决策记录');
 cmd(adr,'list','列出 ADR','adr.list'); cmd(adr,'show <id>','读取 ADR','adr.show',id); cmd(adr,'new <id> <title>','创建 ADR 草稿','adr.new',pair); cmd(adr,'status <id> <status>','校验并流转 ADR 状态','adr.status',([id,status])=>({id,status}));
 cmd(group('architecture','架构文档'),'list','列出架构文档','architecture.list');
 const doc=group('doc','Markdown 文档'); cmd(doc,'list','列出仓库文档','doc.list'); cmd(doc,'show <path>','查看正文','doc.show',pathArg); cmd(doc,'toc <path>','查看目录','doc.toc',pathArg); cmd(doc,'check <path>','检查链接、图片和标题','doc.check',pathArg);
+const scan=doc.command('scan').description('管理文档扫描目录与收录上限');
+cmd(scan,'show','显示扫描目录、收录上限与索引状态','doc.index');
+for(const mode of ['add','remove']) cmd(scan,`${mode} <path>`,mode==='add'?'预览添加扫描目录':'预览移除扫描目录','doc.scan.configure',([path])=>({mode,path}));
+cmd(scan,'limit <count>','预览修改扫描收录上限','doc.scan.configure',([count])=>({mode:'limit',limit:/^\d+$/.test(count)?Number(count):null}));
 const git=group('git','审计及受控 Git 操作'); cmd(git,'status','工作区、分支及提交','git.status'); cmd(git,'diff','显示暂存与未暂存 diff','git.diff'); cmd(git,'commit <message>','只提交暂存区','git.commit',([message])=>({message})); cmd(git,'push','只推送当前分支到其 upstream','git.push');
 cmd(group('plugin','插件能力发现'),'list','列出插件和协议','plugin.list');
 const ai=group('ai','本地上下文和草稿审批（不调用模型）');
