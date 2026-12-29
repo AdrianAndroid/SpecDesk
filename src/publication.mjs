@@ -4,7 +4,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import yaml from 'yaml';
-import { changeId, disk, fail, run } from './repository.mjs';
+import { changeId, disk, fail } from './repository.mjs';
+import { runOpenSpec } from './openspec.mjs';
 
 const clean = (v, max=800) => typeof v==='string' ? v.trim().slice(0,max) : '';
 const list = v => Array.isArray(v) ? v.slice(0,20).map(x=>clean(x)).filter(Boolean) : [];
@@ -40,7 +41,7 @@ export function createPublication(w,args,phase,confirm) {
   } else {
     if(!draft.summary || draft.openQuestions.length) fail('VALIDATION_FAILED','需要已整理的总结正文，且没有待确认项');
     const summaryPath=`${w.config.docsDir}/summaries/${id}.md`;
-    if([w.config.openspecDir,w.config.adrDir,w.config.architectureDir,w.config.standardsDir].some(dir=>summaryPath.startsWith(`${dir}/`))) fail('UNSUPPORTED','总结目录与治理目录重叠');
+    if([`${w.config.openspecDir}/specs`,`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,w.config.standardsDir].some(dir=>summaryPath.startsWith(`${dir}/`))) fail('UNSUPPORTED','总结目录与治理目录重叠');
     files={[summaryPath]:`# ${single(draft.title)}\n\n${draft.summary}\n\n## 参考来源\n\n${bullets(sources)}\n`};
   }
   const logical=Object.keys(files);
@@ -53,7 +54,7 @@ export function createPublication(w,args,phase,confirm) {
     const temp=fs.mkdtempSync(path.join(os.tmpdir(),'specdesk-publication-'));
     try {
       for(const [p,content] of Object.entries(files)) { const dest=path.join(temp,p);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,content); }
-      run(temp,'openspec',['validate',id,'--strict']);
+      runOpenSpec(temp,['validate',id,'--strict']);
     } finally { fs.rmSync(temp,{recursive:true,force:true}); }
   }
   const token=stamp({kind,id,files});

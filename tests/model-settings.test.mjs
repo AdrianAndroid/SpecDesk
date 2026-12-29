@@ -7,8 +7,6 @@ import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { modelSettings, bindingToken, keychain } from '../src/model-settings.mjs';
 import { piProvider } from '../src/pi.mjs';
-import { serve } from '../src/server.mjs';
-import { run } from '../src/repository.mjs';
 
 const profile={name:'本机',baseUrl:'http://127.0.0.1:12345/v1/',modelId:'fixture'};
 function fixture(t){
@@ -41,37 +39,6 @@ test('模型配置持久化、密钥隔离、地址变化保护与绑定版本',
   secrets.set=set;assert.deepEqual(reopen().lookup(d.id),d);assert.equal(reopen().secret(d),'new-key');
   const e=models.save({...d,baseUrl:'https://example.test/v1',removeKey:true}).profiles[0];
   assert.equal(e.hasKey,false);assert.equal(keys.size,0);
-});
-
-test('鉴权后管理模型；切换默认不改变已有会话，更新地址废止旧授权',async t=>{
-  const {root,models}=fixture(t);
-  run(root,'git',['init','-q','-b','main']);
-  const staticDir=path.join(root,'static'); fs.mkdirSync(staticDir);fs.writeFileSync(path.join(staticDir,'index.html'),'ok');
-  let calls=0;const provider={defaultRef:()=>models.list().defaultId||'env',status:ref=>{const p=models.lookup(ref);return p?{ready:true,model:p.name,binding:bindingToken(p)}:{ready:false};},respond:async()=>{calls++;return {reply:'收到'};}};
-  const {server,origin,url}=await serve(root,{models,provider,staticDir,idleSeconds:0});t.after(()=>server.close());
-  let cookie;
-  const req=(route,data)=>fetch(origin+route,{headers:{...(cookie?{Cookie:cookie}:{}),...(data?{Origin:origin,'Content-Type':'application/json'}:{})},...(data?{method:'POST',body:JSON.stringify(data)}:{})});
-  const api=async(route,args)=>{const res=await req(route,args);const json=await res.json();assert.ok(res.ok,JSON.stringify(json.error));return json.data;};
-  for(const [route,args] of [['/api/models'],['/api/models',profile],['/api/models/test',profile]])assert.equal((await req(route,args)).status,403);
-  const auth=await req('/api/session',{token:new URL(url).hash.slice(1)});cookie=auth.headers.get('set-cookie').split(';')[0];
-  const old=await api('/api/discussions',{});assert.equal(old.modelRef,'env');
-  const a=(await api('/api/models',{...profile,apiKey:'fixture-secret'})).profiles[0];
-  assert.ok(!(await (await req('/api/models')).text()).includes('fixture-secret'));
-  const s=await api('/api/discussions',{});assert.equal(s.modelRef,a.id);
-  const b=(await api('/api/models',{...profile,name:'另一个'})).profiles[1];await api('/api/models',{action:'default',id:b.id});
-  assert.equal((await api(`/api/discussions/${old.id}`)).modelRef,'env');
-  assert.equal((await api(`/api/discussions/${s.id}`)).modelRef,a.id);
-  assert.equal((await api('/api/discussions',{})).modelRef,b.id);
-  const turn=async(text,approvedModel)=>{
-    const res=await req(`/api/discussions/${s.id}/turn`,{text,revision:0,approvedModel});
-    return (await res.text()).trim().split('\n').map(JSON.parse).at(-1);
-  };
-  assert.equal((await turn('允许发送',s.provider.binding)).type,'done');
-  assert.equal((await turn('继续讨论',s.provider.binding)).type,'done');assert.equal(calls,1);
-  await api('/api/models',{...a,baseUrl:'http://127.0.0.1:23456/v1',removeKey:true});
-  assert.equal((await turn('继续讨论',s.provider.binding)).error.code,'FORBIDDEN');
-  assert.equal((await turn('允许发送',s.provider.binding)).error.code,'INVALID_INPUT');assert.equal(calls,1);
-  const selected=await api(`/api/discussions/${s.id}/model`,{ref:b.id});assert.equal(selected.modelRef,b.id);assert.equal(selected.approvedModel,null);
 });
 
 test('隔离的 macOS 钥匙串：写入、读取、轮换和移除', {skip:process.platform!=='darwin'||process.env.SPECDESK_TEST_KEYCHAIN!=='1'},t=>{

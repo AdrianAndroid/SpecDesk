@@ -14,8 +14,8 @@ export function failure(e) {
   return { schemaVersion: 1, error: { code: e instanceof DeskError ? e.code : 'INTERNAL', message: e instanceof DeskError ? e.message : 'SpecDesk 操作失败', ...(e.details ? { details: e.details } : {}) } };
 }
 export const defaults = { openspecDir: 'openspec', adrDir: 'docs/adr', standardsDir: 'docs/standards', architectureDir: 'docs/architecture', docsDir: 'docs' };
-export function run(cwd, command, args, { strict = true, timeout = 20000 } = {}) {
-  const r = spawnSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, OPENSPEC_TELEMETRY: '0', GIT_TERMINAL_PROMPT: '0' } });
+export function run(cwd, command, args, { strict = true, timeout = 20000, env = {} } = {}) {
+  const r = spawnSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...env, OPENSPEC_TELEMETRY: '0', GIT_TERMINAL_PROMPT: '0' } });
   const result = { command: [command, ...args], exitCode: r.status, stdout: (r.stdout || '').trimEnd(), stderr: (r.stderr || r.error?.message || '').trimEnd() };
   if (strict && (r.error || r.status !== 0)) fail(r.error?.code === 'ENOENT' ? 'TOOL_MISSING' : 'COMMAND_FAILED', `${command} 执行失败`, result);
   return result;

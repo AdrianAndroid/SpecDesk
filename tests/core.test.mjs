@@ -65,7 +65,6 @@ test('ADR 创建预览、确认、状态流转及过期预览',t=>{
 
 test('OpenSpec CLI 新建、严格校验和归档',t=>{
   const {root,put,op}=fixture(t);
-  if(run(root,'openspec',['--version'],{strict:false}).exitCode!==0)return t.skip('OpenSpec CLI not installed');
   const args={id:'add-demo',title:'Demo'};
   const create=op('change.new',args);assert.equal(fs.existsSync(path.join(root,create.scope)),false);
   op('change.new',args,'apply',create.token);

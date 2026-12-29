@@ -2,7 +2,8 @@
 import { Command, CommanderError } from 'commander';
 import fs from 'node:fs';
 import { execute, actions } from '../src/core.mjs';
-import { fail, failure, run, success } from '../src/repository.mjs';
+import { fail, failure, run, success, workspace } from '../src/repository.mjs';
+import { runOpenSpec } from '../src/openspec.mjs';
 import { serve } from '../src/server.mjs';
 
 const program=new Command();
@@ -21,15 +22,20 @@ function report(op,data) { console.log(program.opts().json ? JSON.stringify(succ
 function invoke(op,args,opts={}) {
   const root=program.opts().repo;
   if(opts.yes && opts.dryRun) fail('INVALID_INPUT','--yes 与 --dry-run 不能同时使用');
-  let result=execute(root,op,args);
-  if(opts.yes) result=execute(root,op,args,'apply',opts.confirm || result.token);
+  if(op==='project.init' && opts.yes && !opts.confirm) fail('INVALID_INPUT','请先用 --json 预览，再以 --yes --confirm <token> 确认');
+  let result;
+  if(opts.yes&&opts.confirm) result=execute(root,op,args,'apply',opts.confirm);
+  else {
+    result=execute(root,op,args);
+    if(opts.yes) result=execute(root,op,args,'apply',result.token);
+  }
   report(op,result);
   if((op==='doc.check' || op==='standards.validate') && result.passed===false) process.exitCode=2;
 }
 function cmd(parent,syntax,desc,op,buildArgs=()=>({}),opts=[]) {
   const c=parent.command(syntax).description(desc);
   for(const [flag,help] of opts) c.option(flag,help);
-  if(actions.includes(op)||op==='discussion.publish') c.option('--dry-run','只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
+  if(actions.includes(op)||['discussion.publish','discussion.edit'].includes(op)) c.option('--dry-run','只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
   return c.action((...args)=>{ const options=args.at(-2); invoke(op,buildArgs(args.slice(0,-2),options),options); });
 }
 const id=([id])=>({id}), pathArg=([path])=>({path}), pair=([id,title])=>({id,title});
@@ -38,10 +44,25 @@ cmd(program,'overview','仓库、规范、架构和 Git 总览','overview');
 cmd(program,'version','能力正式版本、待发布版本和时间线','version');
 cmd(program,'skeleton <kind>','生成缺失目录骨架','skeleton.create',([kind])=>({kind}));
 cmd(program,'open <path>','用系统默认应用打开，或在 Finder 中显示','open',([path],o)=>({path,reveal:o.reveal}),[['--reveal','在文件管理器中显示']]);
+const project=group('project','接入项目与治理初始化');
+cmd(project,'status','检查项目接入状态','project.init.status');
+cmd(project,'init','预览并补齐 OpenSpec、治理目录和协作规则','project.init',(_,o)=>({tools:o.tools?.split(',').map(x=>x.trim()),skipRules:o.skipRules||false}),[['--tools <list>','选装 Claude Code / Codex：claude,codex'],['--skip-rules','不修改已有 AGENTS.md，也不创建缺失的规则文件']]);
+const oss=group('openspec','查询随附 OpenSpec 的项目与变更信息');
+for(const name of ['status','instructions','list','schemas','show','validate','context']) {
+  oss.command(`${name} [args...]`).option('--json','原样传给 OpenSpec').allowUnknownOption().action((args,options)=>{
+    const data=runOpenSpec(workspace(program.opts().repo).root,[name,...args,...(options.json||program.opts().json?['--json']:[])],{strict:false});
+    if(data.stdout)console.log(data.stdout);
+    if(data.stderr)console.error(data.stderr);
+    process.exitCode=data.exitCode??1;
+  });
+}
 const change=group('change','OpenSpec 变更');
 cmd(change,'list','列出变更','change.list'); cmd(change,'show <id>','读取变更','change.show',id); cmd(change,'validate <id>','OpenSpec 严格校验','change.validate',id); cmd(change,'new <id> <title>','创建变更骨架','change.new',pair); cmd(change,'archive <id>','使用 OpenSpec 归档','change.archive',id);
 cmd(change,'evidence <id>','列出阶段证据与相关文档','change.evidence',id);
-cmd(group('discussion','对话定稿'),'publish <draft-file>','预览并写入需求或总结','discussion.publish',([file])=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{fail('INVALID_INPUT','无法读取草稿 JSON');}});
+const discussion=group('discussion','对话定稿与本地草稿');
+function readDraft(file){try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{fail('INVALID_INPUT','无法读取草稿 JSON');}}
+cmd(discussion,'publish <draft-file>','预览并写入需求或总结','discussion.publish',([file])=>readDraft(file));
+cmd(discussion,'edit <id> <draft-file>','预览并保存本地草稿修订','discussion.edit',([id,file])=>({...readDraft(file),id}));
 const standards=group('standards','代码规范与 lint');
 cmd(standards,'list','列出规范和 lint 命令','standards.list'); cmd(standards,'validate <name>','明确确认后执行 lint','standards.validate',([name])=>({name}));
 const adr=group('adr','架构决策记录');

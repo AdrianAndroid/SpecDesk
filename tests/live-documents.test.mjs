@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+import {serve} from '../src/server.mjs';
+import {run} from '../src/repository.mjs';
+
+test('需求文档按内容版本读回外部保存；旧 Web 接口退役',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'specdesk-live-'));
+  run(root,'git',['init','-q','-b','main']);
+  const staticDir=path.join(root,'static');fs.mkdirSync(staticDir);fs.writeFileSync(path.join(staticDir,'index.html'),'ok');
+  const relative='openspec/changes/add-demo/proposal.md', file=path.join(root,relative);
+  fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'# 第一版');
+  const {server,origin,url}=await serve(root,{staticDir,idleSeconds:0});
+  t.after(async()=>{await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});fs.rmSync(root,{recursive:true,force:true});});
+  let cookie;
+  const req=(route,data)=>fetch(origin+route,{headers:{...(cookie?{Cookie:cookie}:{}),...(data?{Origin:origin,'Content-Type':'application/json'}:{})},...(data?{method:'POST',body:JSON.stringify(data)}:{})});
+  const live=(version='',doc=relative)=>req(`/api/docs/live?${new URLSearchParams({path:doc,version})}`);
+  assert.equal((await live()).status,403);
+  cookie=(await req('/api/session',{token:new URL(url).hash.slice(1)})).headers.get('set-cookie').split(';')[0];
+  const first=(await (await live()).json()).data;assert.equal(first.doc.content,'# 第一版');
+  assert.deepEqual((await (await live(first.version)).json()).data,{version:first.version});
+  const stat=fs.statSync(file);fs.writeFileSync(`${file}.tmp`,'# 第二版');fs.utimesSync(`${file}.tmp`,stat.atime,stat.mtime);fs.renameSync(`${file}.tmp`,file);
+  const second=(await (await live(first.version)).json()).data;assert.equal(second.doc.content,'# 第二版');assert.notEqual(second.version,first.version);
+  fs.unlinkSync(file);assert.equal((await live(second.version)).status,404);
+  assert.equal((await live('','../../secret.md')).status,400);
+  for(const route of ['/api/models','/api/models/test','/api/discussions','/api/discussions/00000000-0000-0000-0000-000000000000/turn'])assert.equal((await req(route,{})).status,404);
+  assert.equal((await req('/api/op',{op:'discussion.edit'})).status,403);
+});

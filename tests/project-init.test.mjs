@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { execute } from '../src/core.mjs';
+import { run } from '../src/repository.mjs';
+
+const cli=fileURLToPath(new URL('../bin/specdesk',import.meta.url));
+function fixture(t){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'specdesk-governance-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  run(root,'git',['init','-q']);
+  const abs=p=>path.join(root,p);
+  const write=(p,s)=>{fs.mkdirSync(path.dirname(abs(p)),{recursive:true});fs.writeFileSync(abs(p),s);};
+  const op=(...args)=>execute(root,...args), preview=(args={})=>op('project.init',args);
+  const apply=(args={},token=preview(args).token)=>op('project.init',args,'apply',token);
+  return {root,abs,write,op,preview,apply,read:p=>fs.readFileSync(abs(p),'utf8')};
+}
+
+test('新项目接入只写预览文件，OpenSpec 归档后保留治理快照',t=>{
+  const {abs,write,op,preview,apply,read}=fixture(t);
+  write('docs/guide.md','# Existing docs');
+  const p=preview();
+  assert.equal(fs.existsSync(abs('openspec')),false);
+  assert.equal(fs.existsSync(abs('AGENTS.md')),false);
+  assert.deepEqual(apply({},p.token).written,p.files.map(f=>f.path));
+  assert.equal(read('docs/guide.md'),'# Existing docs');
+  assert.match(read('AGENTS.md'),/openspec\/specdesk\/architecture/);
+  assert.equal(fs.existsSync(abs('.claude')),false);
+  assert.equal(fs.existsSync(abs('.agents')),false);
+  assert.deepEqual(op('architecture.list'),[]);
+  assert.deepEqual(op('adr.list'),[]);
+  const status=op('project.init.status');
+  assert.equal(status.rules,'installed');assert.equal(status.governanceReady,true);assert.equal(status.openSpecReady,true);
+  assert.deepEqual(preview().files,[]);
+  const snapshot='openspec/specdesk/architecture/0.1.0.md';
+  write(snapshot,'# Baseline');
+  const args={id:'add-demo',title:'Demo'};
+  op('change.new',args,'apply',op('change.new',args).token);
+  write('openspec/changes/add-demo/tasks.md','- [x] Done\n');
+  write('openspec/changes/add-demo/specs/demo/spec.md','## ADDED Requirements\n\n### Requirement: Demo\nThe service SHALL work.\n\n#### Scenario: Example\n- **WHEN** enabled\n- **THEN** it works\n');
+  op('change.archive',args,'apply',op('change.archive',args).token);
+  assert.equal(read(snapshot),'# Baseline');
+  assert.deepEqual(op('architecture.list'),[snapshot]);
+});
+
+test('已有规则、旧路径、跨仓库和过期确认',t=>{
+  const {write,preview,apply,read,abs}=fixture(t), other=fixture(t);
+  const old='# Team policy\r\n- Put architecture at docs/architecture/.\r\n';
+  write('docs/architecture/old.md','# Old');write('AGENTS.md',old);
+  const p=preview();
+  assert.equal(p.scope.paths.architectureDir,'docs/architecture');
+  assert.throws(()=>other.apply({},p.token),{code:'STALE_PREVIEW'});
+  write('AGENTS.md',old+'Updated\r\n');
+  assert.throws(()=>apply({},p.token),{code:'STALE_PREVIEW'});
+  assert.equal(fs.existsSync(abs('specdesk.config.yml')),false);
+  apply();assert.ok(read('AGENTS.md').startsWith(old+'Updated\r\n'));
+  assert.equal(read('docs/architecture/old.md'),'# Old');
+  assert.equal(fs.existsSync(abs('openspec/specdesk')),false);
+});
+
+test('自定义配置不改写，冲突段不覆盖，选装只新增目标工具文件',t=>{
+  const {write,preview,apply,read,abs,op}=fixture(t);
+  const config='docsDir: governance\narchitectureDir: governance/architecture\nadrDir: governance/adr\nstandardsDir: governance/standards\n';
+  const malformed='# Rules\n<!-- specdesk:governance:start -->\n';
+  write('specdesk.config.yml',config);write('AGENTS.md',malformed);
+  write('.claude/commands/opsx/propose.md','# User authored');
+  assert.equal(op('project.init.status').rules,'review');
+  const args={tools:['claude']};
+  const plan=preview(args);
+  assert.ok(plan.scope.notes.some(n=>n.includes('保留已存在')));
+  assert.ok(plan.files.some(f=>f.path==='.claude/skills/openspec-propose/SKILL.md'&&f.content.includes('specdesk openspec list')));
+  apply(args,plan.token);
+  assert.equal(read('specdesk.config.yml'),config);assert.equal(read('AGENTS.md'),malformed);
+  assert.equal(read('.claude/commands/opsx/propose.md'),'# User authored');
+  assert.equal(fs.existsSync(abs('.agents')),false);
+  assert.deepEqual(op('project.init.status').toolStatus,{claude:'present',codex:'missing'});
+  assert.deepEqual(preview(args).files,[]);
+  const codex=preview({tools:['codex']});
+  assert.ok(codex.files.some(f=>f.path==='.agents/skills/.openspec-target'));
+  assert.ok(codex.files.every(f=>f.path.startsWith('.agents/')));
+});
+
+test('拒绝符号链接；仅有治理目录不代表初始化完成',t=>{
+  const {abs,op,preview}=fixture(t), other=fixture(t);
+  fs.mkdirSync(abs('openspec/specdesk'),{recursive:true});
+  assert.equal(op('project.init.status').openSpecReady,false);
+  assert.throws(()=>preview(),{code:'ALREADY_EXISTS'});
+  fs.symlinkSync(other.abs('missing'),abs('AGENTS.md'));
+  assert.throws(()=>preview(),{code:'INVALID_PATH'});
+  assert.equal(fs.existsSync(other.abs('missing')),false);
+});
+
+test('CLI 可在 PATH 不含全局 OpenSpec 的环境预览与确认',t=>{
+  const {root,abs}=fixture(t);
+  const call=(...args)=>{
+    const result=spawnSync(process.execPath,[cli,'--repo',root,'--json',...args],{encoding:'utf8',env:{...process.env,PATH:'/usr/bin:/bin'}});
+    assert.equal(result.status,0,result.stdout+result.stderr);
+    return JSON.parse(result.stdout).data;
+  };
+  const p=call('project','init','--skip-rules');
+  assert.ok(p.files.some(x=>x.path==='openspec/config.yaml'));
+  call('project','init','--skip-rules','--yes','--confirm',p.token);
+  assert.equal(fs.existsSync(abs('AGENTS.md')),false);
+  assert.equal(call('project','status').openSpecReady,true);
+});

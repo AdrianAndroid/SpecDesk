@@ -5,7 +5,9 @@ import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import yaml from 'yaml';
 import { createPublication } from './publication.mjs';
-import { stageEvidence } from './discussions.mjs';
+import { initDisk, projectPlan, projectStatus } from './project-init.mjs';
+import { runOpenSpec } from './openspec.mjs';
+import { discussions, stageEvidence } from './discussions.mjs';
 import { adrs, adrStatuses, allowed, changeId, changes, checkDoc, defaults, disk, document, fail, gitStatus, readDoc, run, standardFiles, versions, walk, workspace } from './repository.mjs';
 
 const hash = x => createHash('sha256').update(x).digest('hex');
@@ -16,7 +18,7 @@ const label = (value, field, max = 200) => {
 };
 const meta = (data, content) => `---\n${yaml.stringify(data)}---\n\n${content}`;
 const known = (rows, id) => rows.find(c => c.id === id || c.directory === id) || fail('NOT_FOUND', `未找到 ${id}`);
-export const actions = ['change.new','change.archive','adr.new','adr.status','git.commit','git.push','standards.validate','skeleton.create','ai.apply'];
+export const actions = ['project.init','change.new','change.archive','adr.new','adr.status','git.commit','git.push','standards.validate','skeleton.create','ai.apply'];
 const slots = ['overview.widget','change.detail.panel','adr.detail.panel','standards.detail.panel','architecture.detail.panel','command.palette.action'];
 export const adapterContract = { protocol: 1, request: ['action','context','instruction'], response: ['files','validation','summary','sessionId'], transports: ['cli','http','mcp'], slots };
 const lintEntries = w => Array.isArray(w.config.lint) ? w.config.lint : [];
@@ -28,14 +30,15 @@ function audit(w, op, result, code = null) {
   const gitPath = run(w.root, 'git', ['rev-parse','--path-format=absolute','--git-path','specdesk-audit.jsonl']).stdout;
   fs.appendFileSync(gitPath, `${JSON.stringify({ at: new Date().toISOString(), op, result, code })}\n`, { flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, mode: 0o600 });
 }
-function filePreview(w, p, content, previous = null) {
-  const abs = disk(w.root, p, { missing: true });
-  if (previous === null && fs.existsSync(abs)) fail('ALREADY_EXISTS', `${p} 已存在`);
+function filePreview(w, p, content, previous = null, resolve = disk) {
+  const abs = resolve(w.root, p, { missing: true });
+  if (previous === null && fs.lstatSync(abs,{throwIfNoEntry:false})) fail('ALREADY_EXISTS', `${p} 已存在`);
   return { path: p, previous, content, diff: createTwoFilesPatch(previous === null ? '/dev/null' : `a/${p}`, `b/${p}`, previous ?? '', content) };
 }
 function makePlan(w, op, a) {
   const today = new Date().toISOString().slice(0,10);
   switch (op) {
+    case 'project.init': return projectPlan(w,a,filePreview);
     case 'change.new': {
       const id = changeId(a.id), title = label(a.title,'标题'), base = `${w.config.openspecDir}/changes/${id}`;
       ensure(!fs.existsSync(disk(w.root,base,{ missing:true })), 'ALREADY_EXISTS', `${base} 已存在`);
@@ -63,7 +66,7 @@ function makePlan(w, op, a) {
       ensure(w.config.openspecDir === 'openspec','UNSUPPORTED','自定义 OpenSpec 根目录不支持通过内置命令归档');
       const c = known(changes(w).filter(c => c.state === 'active'),id);
       ensure(c.progress.total && c.progress.completed === c.progress.total,'VALIDATION_FAILED','归档前须完成所有任务');
-      const validation = run(w.root,'openspec',['validate',id,'--strict']);
+      const validation = runOpenSpec(w.root,['validate',id,'--strict']);
       const specs = walk(w.root,'openspec/specs');
       const inputs = [...c.files,...specs].map(p => [p,hash(readDoc(w,p))]);
       return { command:['openspec','archive',id,'--yes','--json'], validation, scope:[c.directory,`openspec/changes/archive/${today}-${id}`, ...c.files.filter(p => p.startsWith(`${c.directory}/specs/`)).map(p => p.replace(`${c.directory}/`,'openspec/'))], inputs };
@@ -96,7 +99,8 @@ function makePlan(w, op, a) {
       const files = a.files.map(entry => {
         const p = allowed(w,entry?.path);
         // OpenSpec changes require validation in an isolated workspace, not a direct overlay.
-        ensure(p.startsWith(`${w.config.docsDir}/`) && !p.startsWith(`${w.config.openspecDir}/`) && !p.startsWith(`${w.config.adrDir}/`) && /\.md$/i.test(p) && !seen.has(p),'INVALID_PATH','AI 写回目前仅支持非 ADR、非 OpenSpec 的 Markdown 文档');
+        const protectedDirs=[`${w.config.openspecDir}/specs`,`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,w.config.standardsDir];
+        ensure(p.startsWith(`${w.config.docsDir}/`) && !protectedDirs.some(dir=>p.startsWith(`${dir}/`)) && /\.md$/i.test(p) && !seen.has(p),'INVALID_PATH','AI 写回仅支持普通 Markdown，不覆盖需求、规范、架构快照或 ADR');
         seen.add(p);
         const before = readDoc(w,p);
         ensure(hash(before) === entry.baseHash,'STALE_PREVIEW',`${p} 已改变`);
@@ -126,22 +130,23 @@ function makePlan(w, op, a) {
     default: fail('INVALID_INPUT','未知操作');
   }
 }
-function writeFiles(w, files) {
+function writeFiles(w, files, resolve = disk) {
   const completed = [];
   try {
     for (const {path:p,content,previous} of files) {
-      const abs = disk(w.root,p,{missing:true}); fs.mkdirSync(path.dirname(abs),{recursive:true});
+      const abs = resolve(w.root,p,{missing:true}); fs.mkdirSync(path.dirname(abs),{recursive:true});
+      resolve(w.root,p,{missing:true});
       if (previous === null) fs.writeFileSync(abs,content,{ flag:'wx' });
       else {
         ensure(readDoc(w,p) === previous,'STALE_PREVIEW',`${p} 已改变`);
         const temp = fs.mkdtempSync(path.join(path.dirname(abs),'.specdesk-'));
-        try { const file=path.join(temp,'update'); fs.writeFileSync(file,content,{mode:fs.statSync(abs).mode & 0o777}); fs.renameSync(file,abs); }
+        try { const file=path.join(temp,'update'); fs.writeFileSync(file,content,{mode:fs.statSync(abs).mode & 0o777}); ensure(readDoc(w,p) === previous,'STALE_PREVIEW',`${p} 已改变`); fs.renameSync(file,abs); }
         finally { fs.rmSync(temp,{recursive:true,force:true}); }
       }
       completed.push(p);
     }
-  } catch (e) { if (!completed.length) throw e; fail('PARTIAL_WRITE','操作未完整执行，请根据结果检查仓库',{ completed, reason:e.message }); }
-  return { written:completed, next: 'specdesk git status' };
+  } catch (e) { if (!completed.length && resolve===disk) throw e; fail('PARTIAL_WRITE','操作未完整执行，请根据结果检查仓库',{ completed, remaining:files.slice(completed.length).map(f=>f.path), reason:e.message }); }
+  return { written:completed, ...(completed.length?{next:'specdesk git status'}:{}) };
 }
 function perform(w, op, a, phase, confirmation) {
   const plan = makePlan(w,op,a), token = hash(JSON.stringify({ op, plan }));
@@ -154,12 +159,12 @@ function perform(w, op, a, phase, confirmation) {
     let output;
     if (plan.scaffolding) {
       // Use OpenSpec to create the canonical default-root metadata before our editable templates.
-      if (w.config.openspecDir === 'openspec') run(w.root,'openspec',['new','change',plan.scaffolding.id,'--json']);
+      if (w.config.openspecDir === 'openspec') runOpenSpec(w.root,['new','change',plan.scaffolding.id,'--json']);
       output = writeFiles(w,plan.files);
-    } else if (plan.files) output = writeFiles(w,plan.files);
+    } else if (plan.files) output = writeFiles(w,plan.files,op==='project.init'?initDisk:disk);
     else {
       const [command,...args] = plan.command;
-      output = run(w.root,command,args,{strict:op!=='standards.validate',timeout:60000});
+      output = op==='change.archive'?runOpenSpec(w.root,args,{timeout:60000}):run(w.root,command,args,{strict:op!=='standards.validate',timeout:60000});
       if (op === 'standards.validate') {
         try { output.diagnostics = JSON.parse(output.stdout); } catch { output.diagnostics = null; }
         output.passed = output.exitCode === 0;
@@ -184,6 +189,7 @@ export function execute(root, op, a = {}, phase, token) {
   ensure(a && typeof a === 'object' && !Array.isArray(a),'INVALID_INPUT','参数必须是对象');
   const w = workspace(root);
   if(op==='discussion.publish') return createPublication(w,a,phase,token);
+  if(op==='discussion.edit') return discussions(w,{status:()=>null}).edit(a.id,{...a,phase,token});
   if (actions.includes(op)) return perform(w,op,a,phase,token);
   switch (op) {
     case 'overview': {
@@ -199,7 +205,8 @@ export function execute(root, op, a = {}, phase, token) {
       const related=candidates.filter(p=>capabilities.some(id=>p===`${w.config.openspecDir}/specs/${id}/spec.md`)||document(w,p).frontmatter.changeId===c.id);
       return {stages:stageEvidence(c),related};
     }
-    case 'change.validate': return run(w.root,'openspec',['validate',changeId(a.id),'--strict']);
+    case 'project.init.status': return projectStatus(w);
+    case 'change.validate': return runOpenSpec(w.root,['validate',changeId(a.id),'--strict']);
     case 'version': return versions(w);
     case 'standards.list': return standardFiles(w);
     case 'adr.list': return adrs(w);
