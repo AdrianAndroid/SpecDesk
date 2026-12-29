@@ -1,0 +1,9 @@
+.appbar .cli-help-trigger{width:36px;height:36px;padding:0;font-weight:750}
+.cli-help{width:min(780px,calc(100vw - 28px))}
+.cli-help-body{max-height:min(72dvh,calc(90dvh - 72px));overscroll-behavior:contain}
+.cli-help-body>p{margin-bottom:10px;color:var(--muted);overflow-wrap:anywhere}
+.cli-help-body .cli-help-intro{padding:10px 12px;background:var(--accent-bg);color:var(--text);border-radius:8px}
+.cli-help-body h3{margin:18px 0 6px;font-weight:750}
+.cli-help-body dl>div{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:4px 12px;padding:7px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.cli-help-body dd{color:var(--muted);margin:0}
+@media(max-width:550px){.cli-help-body dl>div{grid-template-columns:minmax(0,1fr)}}

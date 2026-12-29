@@ -123,3 +123,11 @@ Web SHALL 在右上角提供跳转到当前仓库的 GitHub 图标链接（如 G
 #### Scenario: 没有 GitHub 远端
 - **WHEN** 当前仓库没有 `origin` 或 `origin` 不是可识别的 github.com 仓库
 - **THEN** 不显示图标，不影响顶栏其他操作
+
+### Requirement: 工作台 CLI 命令帮助
+Web SHALL 在顶栏右侧提供可通过键盘操作的「?」帮助按钮。
+
+#### Scenario: 浏览命令说明
+- **WHEN** 用户打开帮助
+- **THEN** 在可滚动的模态弹窗内按用途列出当前版本的全部 CLI 业务命令、参数和用途，并明确 OpenSpec 初始化使用 `specdesk project init`
+- **AND** 弹窗可通过关闭按钮或 Esc 关闭，不执行命令、不修改仓库

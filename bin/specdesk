@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from 'commander';
 import fs from 'node:fs';
+import { createInterface } from 'node:readline';
 import { execute, actions } from '../src/core.mjs';
 import { fail, failure, run, success, workspace } from '../src/repository.mjs';
 import { runOpenSpec } from '../src/openspec.mjs';
@@ -8,7 +9,7 @@ import { serve } from '../src/server.mjs';
 
 const program=new Command();
 program.name('specdesk').description('本地仓库治理工作台（不使用独立数据库）').option('--repo <dir>','仓库目录',process.cwd()).option('--json','输出 v1 JSON').exitOverride().configureOutput({writeErr:()=>{}});
-function pretty(op,data) {
+function pretty(op,data,previewHint) {
   if(op==='doc.show') return data.content;
   if(op==='doc.toc') return data.map(t=>`${'  '.repeat(t.level-1)}${t.text}  #${t.anchor}`).join('\n');
   if(op==='version') return [`项目版本：${data.projectVersion || '未发布'}`,...data.capabilities.map(c=>`${c.capability}  ${c.version}`),...data.pending.map(c=>`待发布  ${c.capability}  ${c.version}`)].join('\n');
@@ -19,11 +20,26 @@ function pretty(op,data) {
     const {paths,limit,truncated,partial,legacyDirectory}=data;
     return [...paths,...(truncated?[`已达到 ${limit} 篇收录上限，可用 specdesk doc scan limit 调整。`]:[]),...(partial?['已触及遍历保护或目录无法读取，索引可能不完整。']:[]),...(legacyDirectory?[`旧目录 ${legacyDirectory}/ 中还有未纳入扫描的文档，可通过 specdesk doc scan add 手动添加。`]:[])].join('\n');
   }
-  if(data?.token) return [`预览：${op}`, ...(data.index?[`扫描上限：${data.index.oldLimit} → ${data.index.newLimit}`,`索引变化：新增 ${data.index.added.length} 篇，移出 ${data.index.removed.length} 篇（不删除文件）`,...data.index.added.map(p=>`+ ${p}`),...data.index.removed.map(p=>`- ${p}`),...(data.index.truncated?['新索引达到收录上限。']:[]),...(data.index.partial?['已触及遍历保护或目录无法读取，索引可能不完整。']:[])]:[]), ...(data.command?[data.command.join(' ')]:[]), ...(data.scope?[`影响：${JSON.stringify(data.scope)}`]:[]), ...(data.diff?[data.diff]:[]), ...(data.files||[]).map(f=>f.diff), '没有改动；核对后使用 --yes 执行。'].join('\n');
+  if(data?.token) return [`预览：${op}`, ...(data.index?[`扫描上限：${data.index.oldLimit} → ${data.index.newLimit}`,`索引变化：新增 ${data.index.added.length} 篇，移出 ${data.index.removed.length} 篇（不删除文件）`,...data.index.added.map(p=>`+ ${p}`),...data.index.removed.map(p=>`- ${p}`),...(data.index.truncated?['新索引达到收录上限。']:[]),...(data.index.partial?['已触及遍历保护或目录无法读取，索引可能不完整。']:[])]:[]), ...(data.command?[data.command.join(' ')]:[]), ...(data.scope?[`影响：${JSON.stringify(data.scope)}`]:[]), ...(data.diff?[data.diff]:[]), ...(data.files||[]).map(f=>f.diff), previewHint ?? '没有改动；核对后使用 --yes 执行。'].join('\n');
   return JSON.stringify(data,null,2);
 }
-function report(op,data) { console.log(program.opts().json ? JSON.stringify(success(data),null,2) : pretty(op,data)); }
-function invoke(op,args,opts={}) {
+function report(op,data,previewHint) { console.log(program.opts().json ? JSON.stringify(success(data),null,2) : pretty(op,data,previewHint)); }
+async function confirmProjectInit() {
+  const rl=createInterface({input:process.stdin,output:process.stdout});
+  try {
+    return await new Promise(resolve=>{
+      rl.once('close',()=>resolve(false));
+      rl.once('SIGINT',()=>resolve(false));
+      // EOF can emit a final unterminated line just before closing.
+      rl.once('line',answer=>queueMicrotask(()=>resolve(/^(y|yes)$/i.test(answer.trim()))));
+      rl.setPrompt('确认初始化？[y/N] ');
+      rl.prompt();
+    });
+  } finally {
+    rl.close();
+  }
+}
+async function invoke(op,args,opts={}) {
   const root=program.opts().repo;
   if(opts.yes && opts.dryRun) fail('INVALID_INPUT','--yes 与 --dry-run 不能同时使用');
   if(['project.init','doc.scan.configure'].includes(op) && opts.yes && !opts.confirm) fail('INVALID_INPUT','请先用 --json 预览，再以 --yes --confirm <token> 确认');
@@ -32,6 +48,18 @@ function invoke(op,args,opts={}) {
   else {
     result=execute(root,op==='doc.list'&&!program.opts().json?'doc.index':op,args);
     if(opts.yes) result=execute(root,op,args,'apply',result.token);
+    else if(op==='project.init') {
+      const pending=result.files.length>0;
+      const interactive=pending && process.stdin.isTTY && process.stdout.isTTY && !program.opts().json && !opts.dryRun && opts.confirm===undefined;
+      report(op,result,!pending?'无需初始化；没有待写入的文件。':interactive?'以上是预览，尚未写入文件。':'仅预览，未写入文件。脚本可用 --json 获取令牌，再以 --yes --confirm <token> 执行。');
+      if(!interactive) return;
+      if(!await confirmProjectInit()) {
+        console.log('\n已取消初始化，未写入文件。');
+        return;
+      }
+      result=execute(root,op,args,'apply',result.token);
+      console.log('初始化完成。');
+    }
   }
   report(op,result);
   if((op==='doc.check' || op==='standards.validate') && result.passed===false) process.exitCode=2;
@@ -39,8 +67,8 @@ function invoke(op,args,opts={}) {
 function cmd(parent,syntax,desc,op,buildArgs=()=>({}),opts=[]) {
   const c=parent.command(syntax).description(desc);
   for(const [flag,help] of opts) c.option(flag,help);
-  if(actions.includes(op)||['discussion.publish','discussion.edit'].includes(op)) c.option('--dry-run','只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
-  return c.action((...args)=>{ const options=args.at(-2); invoke(op,buildArgs(args.slice(0,-2),options),options); });
+  if(actions.includes(op)||['discussion.publish','discussion.edit'].includes(op)) c.option('--dry-run',op==='project.init'?'只显示预览，不询问确认':'只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
+  return c.action((...args)=>{ const options=args.at(-2); return invoke(op,buildArgs(args.slice(0,-2),options),options); });
 }
 const id=([id])=>({id}), pathArg=([path])=>({path}), pair=([id,title])=>({id,title});
 const group=(name,desc)=>program.command(name).description(desc);
@@ -50,7 +78,7 @@ cmd(program,'skeleton <kind>','生成缺失目录骨架','skeleton.create',([kin
 cmd(program,'open <path>','用系统默认应用打开，或在 Finder 中显示','open',([path],o)=>({path,reveal:o.reveal}),[['--reveal','在文件管理器中显示']]);
 const project=group('project','接入项目与治理初始化');
 cmd(project,'status','检查项目接入状态','project.init.status');
-cmd(project,'init','预览并补齐 OpenSpec、治理目录和协作规则','project.init',(_,o)=>({tools:o.tools?.split(',').map(x=>x.trim()),skipRules:o.skipRules||false}),[['--tools <list>','选装 Claude Code / Codex：claude,codex'],['--skip-rules','不修改已有 AGENTS.md，也不创建缺失的规则文件']]);
+cmd(project,'init','预览并补齐 OpenSpec、治理目录和协作规则（终端内可确认）','project.init',(_,o)=>({tools:o.tools?.split(',').map(x=>x.trim()),skipRules:o.skipRules||false}),[['--tools <list>','选装 Claude Code / Codex：claude,codex'],['--skip-rules','不修改已有 AGENTS.md，也不创建缺失的规则文件']]);
 const oss=group('openspec','查询随附 OpenSpec 的项目与变更信息');
 for(const name of ['status','instructions','list','schemas','show','validate','context']) {
   oss.command(`${name} [args...]`).option('--json','原样传给 OpenSpec').allowUnknownOption().action((args,options)=>{

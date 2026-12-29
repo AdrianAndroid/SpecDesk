@@ -30,17 +30,26 @@ npm run build
 | `plugin list` / `ai refine/review/draft-adr/summarize-diff/sessions list/apply` | 适配器和离线 AI 草稿 |
 | `skeleton <kind>` / `open <path>` | 缺失目录骨架、系统默认应用或 Finder |
 
-结构化输出加 `--json`，命令参数详见 `--help`。写操作默认只预览，也可以显式用 `--dry-run`。核对后以 `--yes` 确认；要和此前预览严格绑定，使用 `--yes --confirm <token>`（token 来自 JSON 预览）。Git commit 仅提交暂存区；push 不使用 force，且必须已配置 upstream。审计写入 Git 元数据下的 `specdesk-audit.jsonl`。只对信任的仓库运行 lint、OpenSpec 和 Git 写操作；它们可能执行本地工具或仓库 Git hooks。
+结构化输出加 `--json`，命令参数详见 `--help`。使用 `--dry-run` 只预览，不写入。多数写操作默认只预览，核对后用 `--yes` 执行；`project init` 在交互终端可直接确认。脚本执行 `project init` 或修改文档扫描配置时，必须使用 `--yes --confirm <token>`（token 来自 JSON 预览）。Git commit 仅提交暂存区；push 不使用 force，且必须已配置 upstream。审计写入 Git 元数据下的 `specdesk-audit.jsonl`。只对信任的仓库运行 lint、OpenSpec 和 Git 写操作；它们可能执行本地工具或仓库 Git hooks。
 
 ## 接入项目
 
-在目标 Git 仓库执行以下命令；默认只预览，不写仓库：
+在目标 Git 仓库的终端执行：
 
 ```sh
-specdesk project status
-specdesk project init --json
-specdesk project init --yes --confirm <预览中的-token>
+specdesk project init
 ```
+
+命令会先展示待写入的文件，再询问 `确认初始化？[y/N]`。输入 `y` 或 `yes` 才会写入，直接回车则取消。没有待写入的文件时不会询问。可用 `specdesk project status` 查看接入状态，或用 `specdesk project init --dry-run` 只看预览。
+
+在脚本或管道中默认只预览，不弹出确认。脚本可以从 JSON 预览获取令牌，再显式执行：
+
+```sh
+specdesk project init --json
+specdesk project init --yes --confirm "$token"
+```
+
+上例的 `token` 变量取自预览 JSON 的 `data.token`。
 
 也可在 Web「总览 → 初始化 SpecDesk」预览并确认。新接入默认用 `openspec/specdesk/{standards,architecture,adr}`，不碰项目原有 `docs/`。已有配置或旧治理目录继续沿用。没有真实架构记录时不生成快照。`AGENTS.md` 仅追加治理规则区块，可用 `--skip-rules` 跳过；选用 Claude Code 或 Codex 时，通过 `--tools claude,codex` 选装，预览和确认时使用相同选项。
 

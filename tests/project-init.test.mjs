@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { execute } from '../src/core.mjs';
 import { run } from '../src/repository.mjs';
 
@@ -106,4 +107,84 @@ test('CLI 可在 PATH 不含全局 OpenSpec 的环境预览与确认',t=>{
   call('project','init','--skip-rules','--yes','--confirm',p.token);
   assert.equal(fs.existsSync(abs('AGENTS.md')),false);
   assert.equal(call('project','status').openSpecReady,true);
+});
+
+const prompt='确认初始化？[y/N]';
+const ptySupported=['darwin','linux'].includes(process.platform);
+function terminalInit(t,root,...args){
+  const {spawn}=createRequire(import.meta.url)('node-pty');
+  const tty=spawn(process.execPath,[cli,'--repo',root,'project','init',...args],{cols:120,rows:24,cwd:root,env:process.env});
+  let output='', done=false, notify;
+  tty.onData(data=>{output+=data;if(output.includes(prompt))notify?.();});
+  const exited=new Promise(resolve=>tty.onExit(({exitCode,signal})=>{done=true;notify?.();resolve({exitCode,signal});}));
+  t.after(()=>{if(!done)tty.kill();});
+  return {
+    output:()=>output, exited,
+    async answer(input,beforeAnswer){
+      await new Promise(resolve=>{notify=resolve;if(done||output.includes(prompt))resolve();});
+      assert.ok(output.includes(prompt),output);
+      assert.match(output,/尚未写入文件/);
+      beforeAnswer?.();
+      tty.write(input);
+      return exited;
+    }
+  };
+}
+
+test('交互初始化先展示预览，确认后写入；再次运行无需确认',{skip:!ptySupported,timeout:15000},async t=>{
+  const {root,abs}=fixture(t);
+  const first=terminalInit(t,root);
+  const result=await first.answer(' YES \r',()=>assert.equal(fs.existsSync(abs('openspec')),false));
+  assert.equal(result.exitCode,0,first.output());
+  assert.match(first.output(),/初始化完成/);
+  assert.equal(fs.existsSync(abs('openspec/config.yaml')),true);
+  const second=terminalInit(t,root);
+  assert.equal((await second.exited).exitCode,0,second.output());
+  assert.match(second.output(),/没有待写入的文件/);
+  assert.equal(second.output().includes(prompt),false);
+});
+
+test('交互初始化的默认、否决、EOF 和 Ctrl+C 都不写入',{skip:!ptySupported,timeout:20000},async t=>{
+  const {root,abs}=fixture(t);
+  for(const input of ['\r','no\r','\x04','\x03']){
+    const terminal=terminalInit(t,root);
+    assert.equal((await terminal.answer(input)).exitCode,0,terminal.output());
+    assert.match(terminal.output(),/已取消初始化/);
+    assert.equal(fs.existsSync(abs('openspec')),false);
+    assert.equal(fs.existsSync(abs('AGENTS.md')),false);
+  }
+});
+
+test('交互批准仍以展示的预览令牌为准',{skip:!ptySupported,timeout:15000},async t=>{
+  const {root,write,read,abs}=fixture(t);
+  const terminal=terminalInit(t,root);
+  const result=await terminal.answer('y\r',()=>write('AGENTS.md','# Added during confirmation\n'));
+  assert.equal(result.exitCode,1,terminal.output());
+  assert.match(terminal.output(),/STALE_PREVIEW/);
+  assert.equal(read('AGENTS.md'),'# Added during confirmation\n');
+  assert.equal(fs.existsSync(abs('openspec')),false);
+});
+
+test('终端内显式预览不询问',{skip:!ptySupported,timeout:15000},async t=>{
+  const {root,abs}=fixture(t);
+  for(const args of [['--dry-run'],['--json'],['--confirm','unused']]){
+    const terminal=terminalInit(t,root,...args);
+    assert.equal((await terminal.exited).exitCode,0,terminal.output());
+    assert.equal(terminal.output().includes(prompt),false);
+    if(args.includes('--json')) assert.ok(JSON.parse(terminal.output()).data.token);
+    assert.equal(fs.existsSync(abs('openspec')),false);
+  }
+});
+
+test('管道里的 yes 不会批准项目初始化，脚本仅传 --yes 仍被拒绝',t=>{
+  const {root,abs}=fixture(t);
+  const call=(...args)=>spawnSync(process.execPath,[cli,'--repo',root,'project','init',...args],{encoding:'utf8',input:'yes\n',timeout:10000});
+  const preview=call();
+  assert.equal(preview.status,0,preview.stderr);
+  assert.match(preview.stdout,/仅预览，未写入文件/);
+  assert.equal(preview.stdout.includes(prompt),false);
+  const denied=call('--yes');
+  assert.equal(denied.status,1,denied.stderr);
+  assert.match(denied.stderr,/INVALID_INPUT.*--yes --confirm <token>/);
+  assert.equal(fs.existsSync(abs('openspec')),false);
 });
