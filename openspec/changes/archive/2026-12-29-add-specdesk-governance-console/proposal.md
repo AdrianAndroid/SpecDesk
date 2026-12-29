@@ -2,7 +2,7 @@
 title: SpecDesk 仓库治理工作台
 branch: feat/specdesk-console
 adrs: [0001-local-loopback]
-architecture: [docs/architecture/workbench.md]
+architecture: [openspec/specdesk/architecture/workbench.md]
 versions:
   governance-console:
     version: 0.1.0

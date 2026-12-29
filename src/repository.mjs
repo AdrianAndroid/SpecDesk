@@ -162,6 +162,12 @@ export function checkDoc(w, p) {
   return { path: p, passed: !issues.length, issues };
 }
 export const changeId = id => typeof id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && id.length <= 90 && id !== 'archive' ? id : fail('INVALID_INPUT', 'ID 必须是小写 kebab-case');
+function changeDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
+  const day = Date.parse(value.slice(0,10));
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0,10) === value.slice(0,10) && Number.isFinite(Date.parse(value)) ? value : null;
+}
+function changeTime(value) { const time = Date.parse(value ?? ''); return Number.isFinite(time) ? time : -Infinity; }
 export function changes(w) {
   const base = `${w.config.openspecDir}/changes`;
   function entries(dir, archived) {
@@ -178,10 +184,14 @@ export function changes(w) {
       const manifest = path.join(w.root, folder, '.openspec.yaml');
       const info = fs.lstatSync(manifest, { throwIfNoEntry: false });
       const specification = info?.isFile() && info.size <= 65536 ? configYaml(fs.readFileSync(manifest, 'utf8')) : null;
-      return { id: archiveDate ? e.name.slice(11) : e.name, directory: folder, title: metadata.title || (doc?.title === 'Why' ? e.name : doc?.title) || e.name, state: archived ? 'archived' : 'active', createdAt: metadata.createdAt || specification?.created || null, archivedAt: archiveDate || null, progress: { completed: ticks.filter(t => /\[[xX]\]/.test(t)).length, total: ticks.length }, files, metadata };
+      return { id: archiveDate ? e.name.slice(11) : e.name, directory: folder, title: metadata.title || (doc?.title === 'Why' ? e.name : doc?.title) || e.name, state: archived ? 'archived' : 'active', createdAt: changeDate(metadata.createdAt) ?? changeDate(specification?.created), archivedAt: changeDate(archiveDate), progress: { completed: ticks.filter(t => /\[[xX]\]/.test(t)).length, total: ticks.length }, files, metadata };
     });
   }
-  return [...entries(base, false), ...entries(`${base}/archive`, true)].sort((a, b) => a.state.localeCompare(b.state) || (b.archivedAt || '').localeCompare(a.archivedAt || '') || a.id.localeCompare(b.id));
+  return [...entries(base, false), ...entries(`${base}/archive`, true)].sort((a, b) => {
+    const date = c => c.state === 'active' ? c.createdAt : c.archivedAt;
+    return a.state.localeCompare(b.state) || changeTime(date(b)) - changeTime(date(a)) ||
+      (date(b)?.length > 10) - (date(a)?.length > 10) || a.id.localeCompare(b.id) || a.directory.localeCompare(b.directory);
+  });
 }
 export function versions(w, all = changes(w)) {
   const timeline = [], pending = [], capabilities = {};
@@ -204,13 +214,27 @@ export function versions(w, all = changes(w)) {
   }
   return { projectVersion: Object.values(capabilities).map(e => e.version).sort(semver.rcompare)[0] || null, capabilities: Object.values(capabilities), pending, timeline: timeline.sort((a,b) => (b.archivedAt || '').localeCompare(a.archivedAt || '')) };
 }
+function recordDay(value) { return changeDate(value)?.slice(0,10); }
+function newestRecord(a, b) { return changeTime(b) - changeTime(a); }
+export function architectureFiles(w) {
+  return walk(w.root, w.config.architectureDir).map(p => {
+    const filenameDay = recordDay(path.basename(p).match(/^\d{4}-\d{2}-\d{2}(?=-)/)?.[0]);
+    let m;
+    try { m = splitDocument(readDoc(w, p)).frontmatter; }
+    catch (e) { if (!['INVALID_CONFIG','TOO_LARGE'].includes(e.code)) throw e; }
+    const version = typeof m?.version === 'string' ? semver.valid(m.version) : null;
+    return { path: p, day: recordDay(m?.date) ?? filenameDay, version, milestone: !version && (m?.status === 'milestone' || Boolean(filenameDay)) };
+  }).sort((a, b) => newestRecord(a.day, b.day) ||
+    Number(b.milestone) - Number(a.milestone) || Number(Boolean(b.version)) - Number(Boolean(a.version)) ||
+    (a.version && b.version ? semver.rcompare(a.version,b.version) : 0) || a.path.localeCompare(b.path)).map(r => r.path);
+}
 export const adrStatuses = ['proposed', 'accepted', 'superseded', 'deprecated'];
 export function adrs(w) {
   return walk(w.root, w.config.adrDir).map(p => {
     const doc = document(w, p), m = doc.frontmatter;
     const status = String(m.status || doc.content.match(/^status:\s*(\w+)/im)?.[1] || '').toLowerCase();
     return { id: path.basename(p, '.md'), title: doc.title, status: adrStatuses.includes(status) ? status : null, date: m.date || null, path: p, metadata: m };
-  });
+  }).sort((a, b) => newestRecord(recordDay(a.date), recordDay(b.date)) || a.path.localeCompare(b.path));
 }
 export function standardFiles(w) {
   const rootFiles = ['AGENTS.md', ...lintFiles].filter(p => fs.lstatSync(path.join(w.root, p), { throwIfNoEntry: false })?.isFile());

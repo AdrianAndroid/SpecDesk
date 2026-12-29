@@ -47,7 +47,7 @@ specdesk project init --yes --confirm <预览中的-token>
 
 ## 仓库约定
 
-默认读取 `openspec/{specs,changes}`、`docs/{adr,standards,architecture}`、`AGENTS.md`、`README.md`。复制 [配置示例](specdesk.config.example.yml) 为 `specdesk.config.yml` 可覆盖路径、lint 和插件声明。lint 的 `command` 建议写 argv 数组，预览不会执行。Markdown 原始 HTML 和外部图片不会加载；本地位图限定到已配置文档目录。
+本仓库的治理文档位于 `openspec/specdesk/{adr,standards,architecture}`，路径见 `specdesk.config.yml`；未配置的旧项目仍可读取原有 `docs/{adr,standards,architecture}`。正式规范与变更仍在 `openspec/{specs,changes}`。其他仓库可参考 [配置示例](specdesk.config.example.yml) 自定义路径、lint 和插件声明。lint 的 `command` 建议写 argv 数组，预览不会执行。Markdown 原始 HTML 和外部图片不会加载；本地位图限定到已配置文档目录。
 
 版本不是 npm 包版本。在 change 的 `proposal.md` 前置元数据声明 `versions: { capability-name: { version: 1.2.0, bump: minor } }`；只有已归档版本和 spec 文件显式声明的版本进入正式版本。未归档仅显示 pending。项目版本取各能力正式版本的最大值，不生成版本号。关联字段可在前置元数据声明，例如 `branch`、`commit`、`adrs`、`architecture`。
 
@@ -58,6 +58,14 @@ specdesk project init --yes --confirm <预览中的-token>
 Web 不再提供聊天和模型供应商设置，不需要安装 Pi 或配置密钥。旧草稿、讨论记录和本地凭证不自动清理。既有 `specdesk discussion edit <id> <patch.json>` 和 `specdesk discussion publish <draft.json>` 仍支持 CLI 预览与确认。`specdesk change evidence <id>` 可查询阶段证据；`specdesk change new` 可在 CLI 新建骨架。
 
 `plugin list`、`ai refine` 和 `ai apply` 仍为独立的离线治理工具。
+
+## 侧栏与需求终端
+
+顶部按钮可独立收起左右栏；拖动分隔条或聚焦后按方向键可调宽。浏览器记住桌面布局，窄屏改用抽屉和独立终端视图。
+
+在 macOS 或 Linux 上，进入未归档需求，点右侧「需求状态 → 打开终端」。首次打开从仓库根目录启动 shell，可按需手动运行 `claude`、`codex` 或其他已安装的 CLI。若缺少 tmux，页面提供安装和 `tmux -V` 验证命令，不会代装。终端以当前系统用户权限运行，只在信任的仓库中使用。
+
+收起、切换文档、刷新和关闭 Web 都不会结束 tmux 会话；再次打开同一需求可以接回。同仓库的不同需求互相隔离。「结束会话」须单独确认，会停止该需求会话内运行的程序。归档后不再提供终端入口；如需停止长任务，请在归档前先结束会话。需求文档仍独立同步，终端输出不会写入仓库文件。
 
 ## 打包（不发布）
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { execute, actions } from './core.mjs';
+import {serveTerminals,terminalStatus} from './terminal.mjs';
 import { allowed, assetTypes, disk, fail, failure, readDoc, success, workspace } from './repository.mjs';
 
 const build = fileURLToPath(new URL('../dist/',import.meta.url));
@@ -22,6 +23,7 @@ export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
   if (!fs.existsSync(path.join(staticDir,'index.html'))) fail('NOT_FOUND','Web 尚未构建，请运行 npm run build');
   const w=workspace(root); let bootstrap=nonce(), session, origin, cookieName, idle;
   const previews=new Map();
+  const authorized=req=>Boolean(session && (req.headers.cookie||'').split(/;\s*/).includes(`${cookieName}=${session}`));
   const touch=()=>{ clearTimeout(idle); if(idleSeconds>0) idle=setTimeout(()=>{server.close();server.closeIdleConnections();},idleSeconds*1000).unref(); };
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
@@ -41,7 +43,8 @@ export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
         return send(res,200,success({connected:true}));
       }
       if(u.pathname.startsWith('/api/')) {
-        if(!session || !(req.headers.cookie||'').split(/;\s*/).includes(`${cookieName}=${session}`)) fail('FORBIDDEN','未连接到 SpecDesk 本地服务');
+        if(!authorized(req)) fail('FORBIDDEN','未连接到 SpecDesk 本地服务');
+        if(req.method==='GET' && u.pathname==='/api/terminal/status') return send(res,200,success(terminalStatus(w.root)));
         if(req.method==='GET' && u.pathname==='/api/health') return send(res,200,success({connected:true}));
         if(req.method==='GET' && u.pathname==='/api/docs/live') {
           const doc=execute(w.root,'doc.show',{path:u.searchParams.get('path')});
@@ -85,6 +88,7 @@ export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
       return send(res,status,failure(e));
     }
   });
+  serveTerminals(server,w.root,req=>req.headers.host===new URL(origin).host && req.headers.origin===origin && req.headers['sec-fetch-site']!=='cross-site' && authorized(req));
   server.requestTimeout=30000;
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const {port}=server.address();

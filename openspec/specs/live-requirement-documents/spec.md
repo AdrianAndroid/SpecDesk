@@ -1,4 +1,9 @@
-## ADDED Requirements
+# live-requirement-documents Specification
+
+## Purpose
+在需求详情集中阅读提案、设计、规范和任务；外部编辑器或 Agent 保存当前 Markdown 后，页面自动同步，不依赖 Git 提交。
+
+## Requirements
 
 ### Requirement: 宽版需求文档详情
 系统 SHALL 在保留全局治理导航的前提下，显示宽版需求文档及顶部文件切换；多份规范应归入同一选择入口。
@@ -10,6 +15,10 @@
 #### Scenario: 切换需求文档
 - **WHEN** 用户从需求列表打开需求并选择设计或规范
 - **THEN** 主区显示对应仓库文件，不显示聊天或模型设置
+
+#### Scenario: 查看文件原始路径
+- **WHEN** 用户悬停或用键盘聚焦需求文档的中文切换控件
+- **THEN** 显示仓库相对完整路径；多份规范的选择入口显示各规范路径，不改变中文标签
 
 ### Requirement: 外部文件更新
 系统 SHALL 检查当前打开的需求文件内容，并自动显示已保存的更新，不依赖 Git 提交。

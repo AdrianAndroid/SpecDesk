@@ -17,6 +17,10 @@
 .requirement-toolbar nav{display:flex;gap:6px;flex-wrap:wrap}
 .requirement-toolbar button[aria-current]{color:var(--accent);border-color:var(--accent)}
 .requirement-reader .markdown{padding-inline:clamp(16px,4vw,54px);overflow-wrap:anywhere}
+.requirement-toolbar,.requirement-progress{position:relative}
+.path-tip{display:inline-flex;min-width:0;max-width:100%}
+.path-tip-text{position:absolute;inset-inline:10px;top:100%;z-index:2;visibility:hidden;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);box-shadow:var(--shadow);font-size:12px;font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:35vh;overflow:auto}
+.path-tip:hover>.path-tip-text,.path-tip:focus-within>.path-tip-text{visibility:visible}
 .requirement-toolbar select{max-width:min(100%,260px)}
 @media(max-width:980px){.requirement-layout.with-status{grid-template-columns:minmax(0,1fr)}.requirement-status{position:static;max-height:none}}
 @media(max-width:1050px){.requirements-layout{grid-template-columns:174px minmax(0,1fr)}}

@@ -33,6 +33,32 @@ test('Markdown frontmatter、TOC、图表和断链',t=>{
   assert.deepEqual(op('doc.check',{path:'docs/a.md'}).issues.map(i=>i.code),['HEADING_JUMP','BROKEN_LINK','MISSING_ASSET']);
 });
 
+test('架构和 ADR 按各自记录日期倒序，不使用文件修改时间',t=>{
+  const {root,put,op}=fixture(t);
+  const add=(dir,name,meta='')=>put(`docs/${dir}/${name}.md`,meta?`---\n${meta}\n---\n# ${name}`:`# ${name}`);
+  add('architecture','0.1.0-baseline','version: 0.1.0\ndate: 2026-12-29');
+  add('architecture','0.10.0-release','version: 0.10.0\ndate: 2026-12-29');
+  add('architecture','2026-12-29-milestone','status: milestone');
+  add('architecture','2026-12-30-next');
+  add('architecture','2027-01-01-old','date: 2026-01-01');
+  add('architecture','2027-02-30-invalid');
+  add('architecture','workbench');
+  add('adr','0001-old','date: 2026-01-01');
+  add('adr','0002-same-day','date: 2026-12-29');
+  add('adr','0003-new','date: 2026-12-30');
+  add('adr','0004-no-date');
+  add('adr','0005-invalid','date: 2027-02-30');
+  add('adr','0006-same-day','date: 2026-12-29');
+  const check=()=>{
+    assert.deepEqual(op('architecture.list').map(p=>path.basename(p,'.md')),['2026-12-30-next','2026-12-29-milestone','0.10.0-release','0.1.0-baseline','2027-01-01-old','2027-02-30-invalid','workbench']);
+    assert.deepEqual(op('adr.list').map(a=>a.id),['0003-new','0002-same-day','0006-same-day','0001-old','0004-no-date','0005-invalid']);
+  };
+  check();
+  const future=new Date('2030-01-01');
+  for(const p of ['docs/architecture/workbench.md','docs/adr/0001-old.md'])fs.utimesSync(path.join(root,p),future,future);
+  check();
+});
+
 test('OpenSpec 每能力取最高正式版本，待归档版本不计入',t=>{
   const {put,op}=fixture(t);
   for(const [dir,v] of [['archive/2026-01-01-first','1.2.0'],['archive/2026-01-02-fix','1.2.1'],['archive/2026-01-03-bad','invalid'],['next','2.0.0']]) {
@@ -63,11 +89,27 @@ test('ADR 创建预览、确认、状态流转及过期预览',t=>{
   assert.throws(()=>op('adr.status',{id:input.id,status:'proposed'}),{code:'INVALID_INPUT'});
 });
 
+test('需求按创建时间和归档日期倒序，旧记录不随文件编辑移动',t=>{
+  const {put,op}=fixture(t);
+  for(const [id,created] of [['a-old','2026-12-29'],['z-new','2026-12-29T16:21:00+08:00'],['b-earlier','2026-12-29T08:20:00Z'],['a-unknown','bad'],['archive/2026-12-28-z','2026-12-29'],['archive/2026-12-29-a','2025-01-01']]) {
+    put(`openspec/changes/${id}/proposal.md`,`---\ncreatedAt: '${created}'\n---\n# Demo`);
+  }
+  const ids=['z-new','b-earlier','a-old','a-unknown','a','z'];
+  assert.deepEqual(op('change.list').map(c=>c.id),ids);
+  put('openspec/changes/a-old/tasks.md','- [x] Edited');
+  assert.deepEqual(op('change.list').map(c=>c.id),ids);
+  assert.deepEqual(op('overview').activeChanges.map(c=>c.id),ids.slice(0,4));
+});
+
 test('OpenSpec CLI 新建、严格校验和归档',t=>{
   const {root,put,op}=fixture(t);
   const args={id:'add-demo',title:'Demo'};
   const create=op('change.new',args);assert.equal(fs.existsSync(path.join(root,create.scope)),false);
+  const since=Date.now();
   op('change.new',args,'apply',create.token);
+  const createdAt=op('change.show',{id:args.id}).createdAt;
+  assert.match(createdAt,/T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.ok(Date.parse(createdAt)>=since&&Date.parse(createdAt)<=Date.now());
   assert.equal(fs.existsSync(path.join(root,create.scope,'.openspec.yaml')),true);
   assert.throws(()=>op('change.archive',{id:args.id}),{code:'VALIDATION_FAILED'});
   put(`${create.scope}/tasks.md`,'- [x] Done');

@@ -1,0 +1,15 @@
+.layout.adjustable-layout{display:grid;grid-template-columns:var(--workspace-left) minmax(0,1fr) var(--workspace-right);grid-template-rows:64px 1fr;min-height:100dvh}
+.adjustable-layout>.appbar{grid-column:1/-1;z-index:10}.adjustable-layout>.sidebar{grid-area:2/1}.adjustable-layout>.main{grid-area:2/2}.adjustable-layout>.context{grid-area:2/3;margin:0;border-radius:0}
+.adjustable-layout>[hidden]{display:none}
+.workspace-gutter{position:sticky;top:64px;z-index:8;align-self:start;height:calc(100dvh - 64px);width:9px;cursor:col-resize;touch-action:none}
+.workspace-gutter-left{grid-area:2/1;justify-self:end;transform:translateX(50%)}.workspace-gutter-right{grid-area:2/3;justify-self:start;transform:translateX(-50%)}
+.workspace-gutter:is(:hover,:focus-visible){background:var(--accent-bg);border-inline:1px solid var(--accent)}
+.adjustable-layout>.workspace-detail{min-width:0;padding:14px;overflow-wrap:anywhere}
+.adjustable-layout>.terminal-pane:not([hidden]){display:flex;flex-direction:column}
+.terminal-header,.terminal-status{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.terminal-header{padding-bottom:12px}.terminal-status{padding:8px;font-size:12px}
+.terminal-body,.terminal-screen{flex:1;min-height:0;min-width:0}.terminal-body{display:flex;flex-direction:column}.terminal-screen{padding:5px;background:#111827;overflow:hidden}.terminal-screen .xterm{height:100%}.terminal-hint{padding:8px}
+.layout.compact-layout,.layout.max-terminal{grid-template-columns:minmax(0,1fr)}.compact-layout>.main{grid-area:2/1}
+.compact-layout>.sidebar,.compact-layout>.context{position:fixed;top:64px;bottom:0;height:auto;width:min(86vw,360px);z-index:9;border:1px solid var(--border);box-shadow:var(--shadow)}
+.compact-layout>.sidebar{left:0;flex-direction:column}.compact-layout>.context{right:0}
+.adjustable-layout.max-terminal>.workspace-detail{position:sticky;grid-area:2/1;inset:auto;top:64px;width:100%;height:calc(100dvh - 64px);box-shadow:none}
+@media(max-width:550px){.adjustable-layout .branch{display:none}.adjustable-layout .brand,.adjustable-layout .bar-actions{gap:5px}.adjustable-layout .appbar button{padding-inline:6px}.compact-layout>.sidebar{overflow:auto}}

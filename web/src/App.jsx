@@ -1,4 +1,7 @@
-import React, {useEffect,useMemo,useRef,useState} from 'react';
+import React, {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {useWorkspaceLayout} from './workspace-layout.js';
+import './workspace-layout.css';
+const RequirementTerminal=React.lazy(()=>import('./RequirementTerminal.jsx'));
 import {createRoot} from 'react-dom/client';
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
@@ -11,6 +14,7 @@ const statusName={active:'进行中',complete:'已完成 · 待归档',archived:
 const assetURL=p=>`/api/files/asset?path=${encodeURIComponent(p)}`;
 const rawURL=p=>`/api/files/raw?path=${encodeURIComponent(p)}`;
 const formatDate=v=>v||'—';
+const formatChangeDate=v=>v?.includes('T')?new Date(v).toLocaleString('zh-CN',{hour12:false}):formatDate(v);
 const changeStatus=c=>c.state==='active'&&c.progress.total>0&&c.progress.completed===c.progress.total?'complete':c.state;
 const fileKinds={'proposal.md':'提案','design.md':'设计','spec.md':'规范','tasks.md':'任务'};
 const fileName=p=>p.split('/').at(-1);
@@ -68,6 +72,10 @@ function Document({doc,theme,open}){
   if(doc.kind!=='markdown')return <pre className="raw">{doc.content}</pre>;
   return <article key={`${doc.path}:${theme}`} className="markdown" ref={element} dangerouslySetInnerHTML={{__html:html}} onClick={e=>{const a=e.target.closest('a');if(!a||!a.getAttribute('href')?.startsWith('?doc=')||e.metaKey||e.ctrlKey)return;e.preventDefault();const u=new URL(a.href);open(u.searchParams.get('doc'),safeDecode(u.hash.slice(1)));}}/>;
 }
+function PathTip({paths,children}){
+  const id=React.useId();
+  return <span className="path-tip">{React.cloneElement(children,{'aria-describedby':id})}<span className="path-tip-text" id={id} role="tooltip">{paths.join('\n')}</span></span>;
+}
 function Status({value}){return <span className={cls('badge',value)}>{statusName[value]||value||'未标注'}</span>;}
 function Empty({children}){return <div className="empty">{children||'还没有记录'}</div>;}
 function Panel({title,detail,action,children}){return <section className="panel"><header><div><h2>{title}</h2>{detail&&<small>{detail}</small>}</div>{action}</header>{children}</section>;}
@@ -95,7 +103,10 @@ function App(){
   const [target,setTarget]=useState(()=>({path:new URLSearchParams(location.search).get('doc'),anchor:safeDecode(location.hash.slice(1))}));
   const [doc,setDoc]=useState(null),[selection,setSelection]=useState(null),[validation,setValidation]=useState(null),[agent,setAgent]=useState(null),[filter,setFilter]=useState('all');
   const [dialog,setDialog]=useState(null),[pending,setPending]=useState(false);
-  const [evidence,setEvidence]=useState(null),[showRequirementStatus,setShowRequirementStatus]=useState(true);
+  const [evidence,setEvidence]=useState(null),[terminalKey,setTerminalKey]=useState(null),[maxTerminal,setMaxTerminal]=useState(false);
+  const terminalOpen=Boolean(changeKey&&terminalKey===changeKey);
+  const layout=useWorkspaceLayout(terminalOpen?'terminal':'right');
+  const closeTerminal=useCallback(()=>{setTerminalKey(null);setMaxTerminal(false);},[]);
   const dialogRef=useRef(null);
   const boot=useRef(false);
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('specdesk-theme',theme);},[theme]);
@@ -129,7 +140,7 @@ function App(){
   useEffect(()=>{if(!changeKey||connection!=='connected')return;let live=true;setEvidence(null);api('change.evidence',{id:changeKey}).then(v=>{if(live)setEvidence(v);},()=>{});return()=>{live=false;};},[connection,changeKey,refresh]);
   useEffect(()=>{const el=dialogRef.current;if(dialog&&!el.open)el.showModal();else if(!dialog&&el?.open)el.close();},[dialog]);
   function openDoc(path,anchor='',key=changeKey) {setDoc(d=>d?.path===path?d:null);setSync('');setIssue(null);setTarget({path,anchor});history.replaceState(null,'',`?${new URLSearchParams({doc:path,...(key?{change:key}:{})})}${anchor?`#${encodeURIComponent(anchor)}`:''}`);}
-  function setPage(key){setChangeKey(null);setEvidence(null);setSection(key);setDoc(null);setTarget({path:null});setSelection(null);setAgent(null);setIssue(null);setPayload([]);setBusy(true);setFilter('all');history.replaceState(null,'',location.pathname);if(key===section)setRefresh(v=>v+1);}
+  function setPage(key){closeTerminal();setChangeKey(null);setEvidence(null);setSection(key);setDoc(null);setTarget({path:null});setSelection(null);setAgent(null);setIssue(null);setPayload([]);setBusy(true);setFilter('all');history.replaceState(null,'',location.pathname);if(key===section)setRefresh(v=>v+1);}
   function handle(e){setIssue(e);if(e.code==='DISCONNECTED'||e.code==='FORBIDDEN')setConnection('closed');}
   const perform=(op,args)=>api(op,args).then(r=>{setNotice('操作结果已更新');setValidation(r);},handle);
   const clip=(s)=>navigator.clipboard.writeText(s).then(()=>setNotice('已复制'),handle);
@@ -140,21 +151,30 @@ function App(){
     if(!dialog.plan){const plan=await api(dialog.op,args);setDialog(d=>({...d,plan,error:null}));}
     else {const r=await api(dialog.op,args,'apply',dialog.plan.token);setDialog(null);setNotice(dialog.op==='project.init'&&!r.written.length?'没有需要写入的文件':'操作已执行');setValidation(r);setRefresh(v=>v+1);}
   }catch(e){setDialog(d=>({...d,error:e}));}finally{setPending(false);}}
+  const sectionTitle=navigation.find(([key])=>key===section)[2];
   const quickCommand=`specdesk ${navigation.find(i=>i[0]===section)[3]}`;
   const [one,two]=payload;
   const listPaths=(items)=> <Rows>{items.map(p=><Row key={p} title={p.split('/').at(-1)} sub={p} onClick={()=>openDoc(p)}/>)}</Rows>;
   const selectedChange=section==='changes'&&changeKey&&Array.isArray(one)?one.find(c=>c.directory===changeKey):null;
+  const detailCrumb=target.path?fileName(target.path):changeKey?selectedChange?.title||fileName(changeKey):null;
   const changeFiles=(selectedChange?.files||[]).filter(p=>p.endsWith('.md')).sort((a,b)=>fileRank(a)-fileRank(b)||a.localeCompare(b));
   const specFiles=changeFiles.filter(p=>fileName(p)==='spec.md');
   const taskFile=changeFiles.find(p=>fileName(p)==='tasks.md');
-  function chooseChange(c){setSection('changes');setChangeKey(c.directory);setValidation(null);setAgent(null);const file=c.files.find(p=>p.endsWith('/proposal.md'))||c.files.find(p=>p.endsWith('.md'));if(file)openDoc(file,'',c.directory);else{setDoc(null);setTarget({path:null});history.replaceState(null,'',`?${new URLSearchParams({change:c.directory})}`);}}
+  function chooseChange(c){if(c.directory!==changeKey)closeTerminal();setSection('changes');setChangeKey(c.directory);setValidation(null);setAgent(null);const file=c.files.find(p=>p.endsWith('/proposal.md'))||c.files.find(p=>p.endsWith('.md'));if(file)openDoc(file,'',c.directory);else{setDoc(null);setTarget({path:null});history.replaceState(null,'',`?${new URLSearchParams({change:c.directory})}`);}}
   const chooseAdr=a=>{setSelection(a);openDoc(a.path);};
   const printVersions=v=><><div className="version-current"><strong>{v.projectVersion||'尚未发布'}</strong><span>当前项目版本</span></div><Rows>{v.capabilities.map(c=><Row key={c.capability} title={c.capability} sub={c.previousVersion?`上一版本 ${c.previousVersion}`:null} end={c.version}/>)}</Rows>{v.pending.length>0&&<p className="muted">待发布：{v.pending.map(c=>`${c.capability} ${c.version}`).join('、')}</p>}</>;
-  return <div className={cls('layout',changeKey&&'requirements-layout')}>
-    <header className="appbar"><div className="brand"><span className="logo">S</span><b>SpecDesk</b><span className="divider"/><span className="repo">{summary?.repository||'Repository workspace'}</span></div><div className="bar-actions"><span className="local-tag"><i/>本地工作台</span><span className="branch">⌘ {summary?.git.branch||'—'}</span><button aria-label="切换主题" title="切换主题" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?'☀':'◐'}</button></div></header>
-    <nav className="sidebar" aria-label="工作区导航"><div className="eyebrow">WORKSPACE</div>{navigation.map(([key,icon,title])=><button className={cls('nav-item',key===section&&'active')} key={key} onClick={()=>setPage(key)}><span>{icon}</span>{title}</button>)}<div className="sidebar-bottom"><i/> Git 仓库 · 唯一事实源 <small>本地回环 / v0.1</small></div></nav>
-    <main id="main" className="main">
-      <div className="breadcrumb">工作区 <span>/</span> {navigation.find(i=>i[0]===section)[2]}{doc&&<><span>/</span>{doc.path.split('/').at(-1)}</>}</div>
+  const wideTerminal=terminalOpen&&layout.rightOpen&&(maxTerminal||layout.compact);
+  return <div className={cls('layout','adjustable-layout',layout.compact&&'compact-layout',wideTerminal&&'max-terminal')} style={{'--workspace-left':`${layout.leftOpen?layout.leftSize:0}px`,'--workspace-right':`${layout.rightOpen?layout.rightSize:0}px`}}>
+    <header className="appbar"><div className="brand"><button type="button" aria-expanded={layout.leftOpen} aria-controls="workspace-sidebar" onClick={()=>layout.setOpen('left',!layout.leftOpen)}>{layout.leftOpen?'收起导航':'展开导航'}</button><span className="logo">S</span><b>SpecDesk</b><span className="divider"/><span className="repo">{summary?.repository||'Repository workspace'}</span></div><div className="bar-actions"><button type="button" aria-expanded={layout.rightOpen} aria-controls="workspace-right" onClick={()=>layout.setOpen('right',!layout.rightOpen)}>{layout.rightOpen?'收起右栏':'展开右栏'}</button><span className="local-tag"><i/>本地工作台</span><span className="branch">⌘ {summary?.git.branch||'—'}</span><button aria-label="切换主题" title="切换主题" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?'☀':'◐'}</button></div></header>
+    <nav id="workspace-sidebar" hidden={!layout.leftOpen||wideTerminal} className="sidebar" aria-label="工作区导航"><div className="eyebrow">WORKSPACE</div>{navigation.map(([key,icon,title])=><button className={cls('nav-item',key===section&&'active')} key={key} onClick={()=>setPage(key)}><span>{icon}</span>{title}</button>)}<div className="sidebar-bottom"><i/> Git 仓库 · 唯一事实源 <small>本地回环 / v0.1</small></div></nav>
+    {layout.leftOpen&&!layout.compact&&!wideTerminal&&<div className="workspace-gutter workspace-gutter-left" {...layout.gutter('left')}/>}
+    <main id="main" className="main" hidden={wideTerminal}>
+      <nav className="breadcrumb" aria-label="面包屑导航">
+        {section==='overview'&&!detailCrumb?<span aria-current="page">工作区 / {sectionTitle}</span>:<>
+          <button type="button" onClick={()=>setPage('overview')}>工作区</button><span className="breadcrumb-separator" aria-hidden="true">/</span>
+          {detailCrumb?<><button type="button" onClick={()=>setPage(section)}>{sectionTitle}</button><span className="breadcrumb-separator" aria-hidden="true">/</span><span aria-current="page">{detailCrumb}</span></>:<span aria-current="page">{sectionTitle}</span>}
+        </>}
+      </nav>
       {connection==='connecting'&&<Empty>正在连接本地服务…</Empty>}
       {connection==='closed'&&<div role="alert" className="alert">本地服务已关闭或访问凭证未连接。请重新执行 <code>specdesk ui</code>。{issue&&<p>{issue.message}</p>}</div>}
       {connection==='connected'&&<>
@@ -182,21 +202,19 @@ function App(){
           {!two&&one.directories.some(d=>!d.exists)&&<Panel title="缺失目录"><Rows>{one.directories.filter(d=>!d.exists).map(d=><Row key={d.kind} title={d.path} sub="未找到该目录" end="创建骨架" onClick={()=>launch('skeleton.create',{kind:d.kind})}/>)}</Rows></Panel>}
         </>}
         {section==='changes'&&(changeKey||(!busy&&one))&&<>
-          {changeKey?<div className={cls('requirement-layout',showRequirementStatus&&'with-status')}>
+          {changeKey?<div className="requirement-layout">
             <section className="panel requirement-reader">
-              <header className="requirement-header"><div><button onClick={()=>setPage('changes')}>← 返回变更列表</button><h1>{selectedChange?.title||doc?.title||'需求文档'}</h1>{selectedChange&&<small>{selectedChange.id}</small>}</div><div className="actions"><span role="status" className={cls('sync-state',sync==='已同步'&&'synced')}>{target.path?(sync||'正在读取…'):'暂无需求文档'}</span>{!showRequirementStatus&&<button onClick={()=>setShowRequirementStatus(true)}>展开需求状态</button>}</div></header>
-              <div className="requirement-toolbar"><nav aria-label="需求文档">{changeFiles.map(p=>fileName(p)!=='spec.md'||specFiles.length===1?<button key={p} aria-current={p===target.path?'page':undefined} title={p} onClick={()=>openDoc(p)}>{fileLabel(p,changeFiles)}</button>:p===specFiles[0]&&<select key={p} aria-label="选择规范" value={specFiles.includes(target.path)?target.path:''} onChange={e=>{if(e.target.value)openDoc(e.target.value);}}><option value="" disabled>规范</option>{specFiles.map(f=><option key={f} value={f}>{fileLabel(f,changeFiles)}</option>)}</select>)}</nav>{target.path&&<a className="button" href={rawURL(target.path)} target="_blank" rel="noopener noreferrer">查看原文 ↗</a>}</div>
-              {doc?<Document doc={doc} theme={theme} open={(p,a)=>changeFiles.includes(p)?openDoc(p,a):(setChangeKey(null),setSection('docs'),openDoc(p,a,null))}/>:<Empty>{sync||'请选择一份需求文档'}</Empty>}
+              <header className="requirement-header"><div><button onClick={()=>setPage('changes')}>← 返回变更列表</button><h1>{selectedChange?.title||doc?.title||'需求文档'}</h1>{selectedChange&&<small>{selectedChange.id}</small>}</div><div className="actions"><span role="status" className={cls('sync-state',sync==='已同步'&&'synced')}>{target.path?(sync||'正在读取…'):'暂无需求文档'}</span></div></header>
+              <div className="requirement-toolbar">
+                <nav aria-label="需求文档">{changeFiles.map(p=>fileName(p)!=='spec.md'||specFiles.length===1
+                  ?<PathTip key={p} paths={[p]}><button aria-current={p===target.path?'page':undefined} onClick={()=>openDoc(p)}>{fileLabel(p,changeFiles)}</button></PathTip>
+                  :p===specFiles[0]&&<PathTip key={p} paths={specFiles}><select aria-label="选择规范" value={specFiles.includes(target.path)?target.path:''} onChange={e=>{if(e.target.value)openDoc(e.target.value);}}><option value="" disabled>规范</option>{specFiles.map(f=><option key={f} value={f}>{fileLabel(f,changeFiles)}</option>)}</select></PathTip>)}</nav>
+                {target.path&&<PathTip paths={[target.path]}><a className="button" href={rawURL(target.path)} target="_blank" rel="noopener noreferrer">查看原文 ↗</a></PathTip>}
+              </div>
+              {doc?<Document doc={doc} theme={theme} open={(p,a)=>changeFiles.includes(p)?openDoc(p,a):(closeTerminal(),setChangeKey(null),setSection('docs'),openDoc(p,a,null))}/>:<Empty>{sync||'请选择一份需求文档'}</Empty>}
             </section>
-            {showRequirementStatus&&<aside className="panel requirement-status" aria-label="需求状态">
-              <header><h2>需求状态</h2><button onClick={()=>setShowRequirementStatus(false)}>收起</button></header>
-              {selectedChange&&<section className="requirement-status-block"><Status value={changeStatus(selectedChange)}/><div className="requirement-progress"><strong>任务 {selectedChange.progress.completed} / {selectedChange.progress.total}</strong>{taskFile&&<button onClick={()=>openDoc(taskFile)}>查看任务</button>}</div>{selectedChange.progress.total>0&&<progress aria-label="任务进度" value={selectedChange.progress.completed} max={selectedChange.progress.total}/>}</section>}
-              <section className="requirement-status-block"><h3>阶段证据</h3>{evidence?<Rows>{evidence.stages.map(s=><Row key={s.stage} title={s.stage} sub={s.summary} end={s.commit} onClick={s.path?()=>openDoc(s.path):undefined}/>)}</Rows>:<p className="muted">暂无阶段证据</p>}</section>
-              {evidence?.related.length>0&&<section className="requirement-status-block"><h3>关联文档</h3>{listPaths(evidence.related)}</section>}
-              {selectedChange&&<section className="requirement-status-block"><h3>治理操作</h3><div className="actions">{selectedChange.state==='active'&&<><button onClick={()=>perform('change.validate',{id:selectedChange.id})}>OpenSpec 校验</button><button onClick={()=>launch('change.archive',{id:selectedChange.id})}>预览归档</button></>}<button onClick={()=>api('git.diff').then(setValidation,handle)}>工作区 diff</button></div></section>}
-            </aside>}
           </div>:<>
-          <Panel title="变更列表"><Rows>{one.map(c=><Row key={c.directory} title={c.title} sub={`${c.id} · ${formatDate(c.archivedAt||c.createdAt)}`} end={<Status value={changeStatus(c)}/>} onClick={()=>chooseChange(c)}/>)}</Rows></Panel>
+          <Panel title="变更列表"><Rows>{one.map(c=><Row key={c.directory} title={c.title} sub={`${c.id} · ${formatChangeDate(c.archivedAt||c.createdAt)}`} end={<Status value={changeStatus(c)}/>} onClick={()=>chooseChange(c)}/>)}</Rows></Panel>
           <Panel title="能力版本">{printVersions(two)}</Panel>
           <Panel title="版本时间线" action={<select aria-label="筛选时间线" value={filter} onChange={e=>setFilter(e.target.value)}>{['all','active','archived','major','minor','patch',...two.capabilities.map(c=>`cap:${c.capability}`)].map(k=><option key={k} value={k}>{k==='all'?'全部':statusName[k]||k.replace('cap:','')}</option>)}</select>}><Rows>{[...two.pending.map(c=>({...c,state:'active'})),...two.timeline.map(c=>({...c,state:'archived'}))].filter(c=>filter==='all'||[c.state,c.bump,`cap:${c.capability}`].includes(filter)).map((c,i)=><Row key={i} title={`${c.capability} · ${c.version}`} sub={[c.changeId,c.archivedAt,c.commit,c.summary].filter(Boolean).join(' · ')} end={<Status value={c.bump||c.state}/>}/>)}</Rows></Panel>
                   </>}
@@ -210,7 +228,17 @@ function App(){
         {validation&&<Panel title="最近操作结果" action={<button onClick={()=>setValidation(null)}>关闭</button>}><pre>{JSON.stringify(validation,null,2)}</pre></Panel>}
       </>}
     </main>
-    {!changeKey&&<aside className="context"><><div className="eyebrow">CONTEXT</div><h2>当前上下文</h2><div className="context-block"><label>仓库</label><strong>{summary?.repository||'—'}</strong><label>分支</label><code>{summary?.git.branch||'—'}</code><label>正式版本</label><strong>{summary?.versions.projectVersion||'尚未发布'}</strong></div>
+    {layout.rightOpen&&!layout.compact&&!wideTerminal&&<div className="workspace-gutter workspace-gutter-right" {...layout.gutter('right')}/>}
+    {changeKey?<aside id="workspace-right" hidden={!layout.rightOpen} className={cls('context','workspace-detail',terminalOpen&&'terminal-pane')} aria-label={terminalOpen?'需求终端':'需求状态'}>
+      {terminalOpen?<><header className="terminal-header"><h2>需求终端</h2><div className="actions"><button onClick={closeTerminal}>返回状态</button>{!layout.compact&&<button onClick={()=>setMaxTerminal(v=>!v)}>{maxTerminal?'恢复并排':'最大化'}</button>}<button onClick={()=>layout.setOpen('right',false)}>收起</button></div></header>{selectedChange?.state==='active'&&layout.rightOpen&&<React.Suspense fallback={<Empty>正在加载终端…</Empty>}><RequirementTerminal key={changeKey} id={selectedChange.id} active={true} onEnd={closeTerminal}/></React.Suspense>}</>:<>
+        <header className="terminal-header"><h2>需求状态</h2><button onClick={()=>layout.setOpen('right',false)}>收起</button></header>
+        {selectedChange?.state==='active'&&<div className="requirement-status-block"><button onClick={()=>{setTerminalKey(changeKey);layout.setOpen('right',true);}}>打开终端</button></div>}
+              {selectedChange&&<section className="requirement-status-block"><Status value={changeStatus(selectedChange)}/><div className="requirement-progress"><strong>任务 {selectedChange.progress.completed} / {selectedChange.progress.total}</strong>{taskFile&&<PathTip paths={[taskFile]}><button onClick={()=>openDoc(taskFile)}>查看任务</button></PathTip>}</div>{selectedChange.progress.total>0&&<progress aria-label="任务进度" value={selectedChange.progress.completed} max={selectedChange.progress.total}/>}</section>}
+              <section className="requirement-status-block"><h3>阶段证据</h3>{evidence?<Rows>{evidence.stages.map(s=><Row key={s.stage} title={s.stage} sub={s.summary} end={s.commit} onClick={s.path?()=>openDoc(s.path):undefined}/>)}</Rows>:<p className="muted">暂无阶段证据</p>}</section>
+              {evidence?.related.length>0&&<section className="requirement-status-block"><h3>关联文档</h3>{listPaths(evidence.related)}</section>}
+              {selectedChange&&<section className="requirement-status-block"><h3>治理操作</h3><div className="actions">{selectedChange.state==='active'&&<><button onClick={()=>perform('change.validate',{id:selectedChange.id})}>OpenSpec 校验</button><button onClick={()=>launch('change.archive',{id:selectedChange.id})}>预览归档</button></>}<button onClick={()=>api('git.diff').then(setValidation,handle)}>工作区 diff</button></div></section>}
+      </>}
+    </aside>:<aside id="workspace-right" hidden={!layout.rightOpen} className="context"><><div className="eyebrow">CONTEXT</div><h2>当前上下文</h2><div className="context-block"><label>仓库</label><strong>{summary?.repository||'—'}</strong><label>分支</label><code>{summary?.git.branch||'—'}</code><label>正式版本</label><strong>{summary?.versions.projectVersion||'尚未发布'}</strong></div>
       <div className="context-block"><h3>快捷操作</h3><button onClick={()=>perform('open',{path:'.'})}>↗ 打开仓库</button><button onClick={()=>clip(quickCommand)}>⧉ 复制 CLI 命令</button><button onClick={()=>clip(`${quickCommand} --help`)}>⧉ 复制 CLI 帮助命令</button>{doc&&<><button onClick={()=>perform('open',{path:doc.path})}>↗ 打开当前文件</button><button onClick={()=>perform('open',{path:doc.path,reveal:true})}>↗ 在文件管理器中显示</button><button onClick={()=>clip(doc.path)}>⧉ 复制文件路径</button><button onClick={()=>clip(`[${doc.title}](${doc.path})`)}>⧉ 复制 Markdown 链接</button></>}</div>
       {doc?.toc.length>0&&<div className="context-block"><h3>页内目录</h3>{doc.toc.map(t=><a key={t.anchor} style={{paddingInlineStart:Math.max(0,t.level-1)*10+8}} href={`#${encodeURIComponent(t.anchor)}`}>{t.text}</a>)}</div>}
       </>

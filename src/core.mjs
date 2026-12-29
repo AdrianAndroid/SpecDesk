@@ -8,7 +8,7 @@ import { createPublication } from './publication.mjs';
 import { initDisk, projectPlan, projectStatus } from './project-init.mjs';
 import { runOpenSpec } from './openspec.mjs';
 import { discussions, stageEvidence } from './discussions.mjs';
-import { adrs, adrStatuses, allowed, changeId, changes, checkDoc, defaults, disk, document, fail, gitStatus, readDoc, run, standardFiles, versions, walk, workspace } from './repository.mjs';
+import { adrs, adrStatuses, allowed, architectureFiles, changeId, changes, checkDoc, defaults, disk, document, fail, gitStatus, readDoc, run, standardFiles, versions, walk, workspace } from './repository.mjs';
 
 const hash = x => createHash('sha256').update(x).digest('hex');
 const ensure = (test, code, message) => { if (!test) fail(code, message); };
@@ -42,7 +42,7 @@ function makePlan(w, op, a) {
     case 'change.new': {
       const id = changeId(a.id), title = label(a.title,'标题'), base = `${w.config.openspecDir}/changes/${id}`;
       ensure(!fs.existsSync(disk(w.root,base,{ missing:true })), 'ALREADY_EXISTS', `${base} 已存在`);
-      return { scope: base, files: [filePreview(w,`${base}/proposal.md`,meta({ title }, '# Why\n\n<!-- 描述背景和目标 -->\n\n## What Changes\n\n## Capabilities\n\n### New Capabilities\n\n### Modified Capabilities\n')),filePreview(w,`${base}/design.md`,'# Design\n\n<!-- 补充技术设计 -->\n'),filePreview(w,`${base}/tasks.md`,'## 1. Implementation\n\n- [ ] 1.1 补充实现任务\n')], scaffolding: { id, base } };
+      return { scope: base, files: [filePreview(w,`${base}/proposal.md`,meta({ title }, '# Why\n\n<!-- 描述背景和目标 -->\n\n## What Changes\n\n## Capabilities\n\n### New Capabilities\n\n### Modified Capabilities\n')),filePreview(w,`${base}/design.md`,'# Design\n\n<!-- 补充技术设计 -->\n'),filePreview(w,`${base}/tasks.md`,'## 1. Implementation\n\n- [ ] 1.1 补充实现任务\n')], scaffolding: { id, base, createdAt: '确认时记录实际创建时间' } };
     }
     case 'adr.new': {
       const id = changeId(a.id), title = label(a.title,'标题');
@@ -160,7 +160,7 @@ function perform(w, op, a, phase, confirmation) {
     if (plan.scaffolding) {
       // Use OpenSpec to create the canonical default-root metadata before our editable templates.
       if (w.config.openspecDir === 'openspec') runOpenSpec(w.root,['new','change',plan.scaffolding.id,'--json']);
-      output = writeFiles(w,plan.files);
+      output = writeFiles(w,plan.files.map(f=>f.path===`${plan.scaffolding.base}/proposal.md`?{...f,content:f.content.replace(/^---\n/,`---\ncreatedAt: '${new Date().toISOString()}'\n`)}:f));
     } else if (plan.files) output = writeFiles(w,plan.files,op==='project.init'?initDisk:disk);
     else {
       const [command,...args] = plan.command;
@@ -211,7 +211,7 @@ export function execute(root, op, a = {}, phase, token) {
     case 'standards.list': return standardFiles(w);
     case 'adr.list': return adrs(w);
     case 'adr.show': return known(adrs(w),a.id);
-    case 'architecture.list': return walk(w.root,w.config.architectureDir);
+    case 'architecture.list': return architectureFiles(w);
     case 'doc.list': return [...new Set([...['README.md','AGENTS.md'].filter(p=>fs.lstatSync(path.join(w.root,p),{throwIfNoEntry:false})?.isFile()),...walk(w.root,w.config.docsDir),...walk(w.root,`${w.config.openspecDir}/specs`)])];
     case 'doc.show': return document(w,a.path);
     case 'doc.toc': return document(w,a.path).toc;
