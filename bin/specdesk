@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+import { Command, CommanderError } from 'commander';
+import fs from 'node:fs';
+import { execute, actions } from '../src/core.mjs';
+import { fail, failure, run, success } from '../src/repository.mjs';
+import { serve } from '../src/server.mjs';
+
+const program=new Command();
+program.name('specdesk').description('本地仓库治理工作台（不使用独立数据库）').option('--repo <dir>','仓库目录',process.cwd()).option('--json','输出 v1 JSON').exitOverride().configureOutput({writeErr:()=>{}});
+function pretty(op,data) {
+  if(op==='doc.show') return data.content;
+  if(op==='doc.toc') return data.map(t=>`${'  '.repeat(t.level-1)}${t.text}  #${t.anchor}`).join('\n');
+  if(op==='version') return [`项目版本：${data.projectVersion || '未发布'}`,...data.capabilities.map(c=>`${c.capability}  ${c.version}`),...data.pending.map(c=>`待发布  ${c.capability}  ${c.version}`)].join('\n');
+  if(op==='git.status') return [`分支：${data.branch || 'detached'}  ahead ${data.ahead} / behind ${data.behind}`,...data.files.map(f=>`${f.status} ${f.path}`),...data.recent.map(c=>`${c.commit} ${c.title}`)].join('\n');
+  if(op==='overview') return [`${data.repository} · ${data.git.branch || 'detached'}`,`正式版本：${data.versions.projectVersion || '未发布'} · 进行中：${data.activeChanges.length} · ADR：${data.adrCount} · 规范文件：${data.standards.files.length}`,...data.directories.filter(d=>!d.exists).map(d=>`未找到 ${d.path} → specdesk skeleton ${d.kind} --dry-run`)].join('\n');
+  if(['change.list','adr.list'].includes(op)) return data.map(d=>`${d.id}  ${d.state || d.status || '—'}  ${d.title}`).join('\n') || '没有记录';
+  if(data?.token) return [`预览：${op}`, ...(data.command?[data.command.join(' ')]:[]), ...(data.scope?[`影响：${JSON.stringify(data.scope)}`]:[]), ...(data.diff?[data.diff]:[]), ...(data.files||[]).map(f=>f.diff), '没有改动；核对后使用 --yes 执行。'].join('\n');
+  return JSON.stringify(data,null,2);
+}
+function report(op,data) { console.log(program.opts().json ? JSON.stringify(success(data),null,2) : pretty(op,data)); }
+function invoke(op,args,opts={}) {
+  const root=program.opts().repo;
+  if(opts.yes && opts.dryRun) fail('INVALID_INPUT','--yes 与 --dry-run 不能同时使用');
+  let result=execute(root,op,args);
+  if(opts.yes) result=execute(root,op,args,'apply',opts.confirm || result.token);
+  report(op,result);
+  if((op==='doc.check' || op==='standards.validate') && result.passed===false) process.exitCode=2;
+}
+function cmd(parent,syntax,desc,op,buildArgs=()=>({}),opts=[]) {
+  const c=parent.command(syntax).description(desc);
+  for(const [flag,help] of opts) c.option(flag,help);
+  if(actions.includes(op)) c.option('--dry-run','只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
+  return c.action((...args)=>{ const options=args.at(-2); invoke(op,buildArgs(args.slice(0,-2),options),options); });
+}
+const id=([id])=>({id}), pathArg=([path])=>({path}), pair=([id,title])=>({id,title});
+const group=(name,desc)=>program.command(name).description(desc);
+cmd(program,'overview','仓库、规范、架构和 Git 总览','overview');
+cmd(program,'version','能力正式版本、待发布版本和时间线','version');
+cmd(program,'skeleton <kind>','生成缺失目录骨架','skeleton.create',([kind])=>({kind}));
+cmd(program,'open <path>','用系统默认应用打开，或在 Finder 中显示','open',([path],o)=>({path,reveal:o.reveal}),[['--reveal','在文件管理器中显示']]);
+const change=group('change','OpenSpec 变更');
+cmd(change,'list','列出变更','change.list'); cmd(change,'show <id>','读取变更','change.show',id); cmd(change,'validate <id>','OpenSpec 严格校验','change.validate',id); cmd(change,'new <id> <title>','创建变更骨架','change.new',pair); cmd(change,'archive <id>','使用 OpenSpec 归档','change.archive',id);
+const standards=group('standards','代码规范与 lint');
+cmd(standards,'list','列出规范和 lint 命令','standards.list'); cmd(standards,'validate <name>','明确确认后执行 lint','standards.validate',([name])=>({name}));
+const adr=group('adr','架构决策记录');
+cmd(adr,'list','列出 ADR','adr.list'); cmd(adr,'show <id>','读取 ADR','adr.show',id); cmd(adr,'new <id> <title>','创建 ADR 草稿','adr.new',pair); cmd(adr,'status <id> <status>','校验并流转 ADR 状态','adr.status',([id,status])=>({id,status}));
+cmd(group('architecture','架构文档'),'list','列出架构文档','architecture.list');
+const doc=group('doc','Markdown 文档'); cmd(doc,'list','列出仓库文档','doc.list'); cmd(doc,'show <path>','查看正文','doc.show',pathArg); cmd(doc,'toc <path>','查看目录','doc.toc',pathArg); cmd(doc,'check <path>','检查链接、图片和标题','doc.check',pathArg);
+const git=group('git','审计及受控 Git 操作'); cmd(git,'status','工作区、分支及提交','git.status'); cmd(git,'diff','显示暂存与未暂存 diff','git.diff'); cmd(git,'commit <message>','只提交暂存区','git.commit',([message])=>({message})); cmd(git,'push','只推送当前分支到其 upstream','git.push');
+cmd(group('plugin','插件能力发现'),'list','列出插件和协议','plugin.list');
+const ai=group('ai','本地上下文和草稿审批（不调用模型）');
+for(const op of ['refine','review']) cmd(ai,`${op} <id>`,'组装离线变更上下文',`ai.${op}`,([id],o)=>({id,instruction:o.instruction}),[['--instruction <text>','补充指令']]);
+cmd(ai,'draft-adr','组装 ADR 草稿上下文','ai.draft-adr',(_,o)=>({topic:o.topic}),[['--topic <text>','ADR 主题']]);
+cmd(ai,'summarize-diff','组装 Git diff 上下文','ai.summarize-diff'); cmd(ai.command('sessions').description('供应商会话预留'),'list','查询会话占位状态','ai.sessions.list');
+cmd(ai,'apply <draft-file>','校验并审批离线草稿 JSON','ai.apply',([file])=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{fail('INVALID_INPUT','无法读取草稿 JSON');}});
+program.command('ui').description('启动回环 HTTP 并打开浏览器').option('--no-open','不打开浏览器').option('--idle <seconds>','空闲关闭时间；0 不自动关闭','1800').action(async opts=>{
+  if(!/^\d+$/.test(opts.idle) || Number(opts.idle)>86400) fail('INVALID_INPUT','--idle 必须在 0 至 86400 秒之间');
+  const {server,url}=await serve(program.opts().repo,{idleSeconds:Number(opts.idle)});
+  console.log(program.opts().json?JSON.stringify(success({url,pid:process.pid})): `SpecDesk · ${url}\nPID ${process.pid} · Ctrl+C 停止`);
+  if(opts.open) {
+    const command=process.platform==='darwin'?'open':process.platform==='linux'?'xdg-open':null;
+    if(command) { const r=run(process.cwd(),command,[url],{strict:false}); if(r.exitCode!==0) console.error('浏览器未能打开，请手动访问上面的地址。'); }
+  }
+  process.once('SIGINT',()=>{server.close();server.closeAllConnections();});
+  process.once('SIGTERM',()=>{server.close();server.closeAllConnections();});
+});
+program.action(()=>invoke('overview',{}));
+try { await program.parseAsync(process.argv); }
+catch(e) {
+  if(e instanceof CommanderError && e.exitCode===0) process.exit(0);
+  const result=failure(e instanceof CommanderError?{details:{reason:e.message}}:e);
+  if(e instanceof CommanderError) {result.error.code='INVALID_INPUT';result.error.message=e.message;}
+  if(program.opts().json || process.argv.includes('--json')) console.log(JSON.stringify(result,null,2));
+  else console.error(`${result.error.code}: ${result.error.message}${result.error.details?'\n'+JSON.stringify(result.error.details,null,2):''}`);
+  process.exitCode=1;
+}

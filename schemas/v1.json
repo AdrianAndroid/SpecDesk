@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:specdesk:contract:v1",
+  "title": "SpecDesk v1 JSON envelope",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "properties": { "schemaVersion": { "const": 1 }, "data": {}, "error": { "$ref": "#/$defs/Error" } },
+  "oneOf": [{ "required": ["data"] }, { "required": ["error"] }],
+  "additionalProperties": false,
+  "$defs": {
+    "Error": {"type":"object","required":["code","message"],"properties":{"code":{"enum":["INTERNAL","INVALID_INPUT","INVALID_PATH","INVALID_CONFIG","NOT_FOUND","FORBIDDEN","TOO_LARGE","TOOL_MISSING","COMMAND_FAILED","VALIDATION_FAILED","STALE_PREVIEW","NO_CHANGES","ALREADY_EXISTS","UNSUPPORTED","PARTIAL_WRITE"]},"message":{"type":"string"},"details":{}},"additionalProperties":false},
+    "Document": {"type":"object","required":["path","title","kind","content","frontmatter","toc","links","assets","diagrams"],"properties":{"path":{"type":"string"},"title":{"type":"string"},"kind":{"enum":["text","markdown"]},"content":{"type":"string"},"frontmatter":{"type":"object"},"toc":{"type":"array","items":{"type":"object","required":["level","text","anchor","line"],"properties":{"level":{"type":"integer","minimum":1,"maximum":6},"text":{"type":"string"},"anchor":{"type":"string"},"line":{"type":"integer","minimum":1}}}},"links":{"type":"array"},"assets":{"type":"array"},"diagrams":{"type":"array"}}},
+    "Change": {"type":"object","required":["id","directory","title","state","createdAt","archivedAt","progress","files","metadata"],"properties":{"id":{"type":"string"},"directory":{"type":"string"},"title":{"type":"string"},"state":{"enum":["active","archived"]},"createdAt":{"type":["string","null"]},"archivedAt":{"type":["string","null"]},"progress":{"type":"object","required":["total","completed"],"properties":{"total":{"type":"integer"},"completed":{"type":"integer"}}},"files":{"type":"array","items":{"type":"string"}},"metadata":{"type":"object"}}},
+    "ADR": {"type":"object","required":["id","title","status","path","date","metadata"],"properties":{"id":{"type":"string"},"title":{"type":"string"},"status":{"enum":["proposed","accepted","superseded","deprecated",null]},"date":{"type":["string","null"]},"path":{"type":"string"},"metadata":{"type":"object"}}},
+    "Version": {"type":"object","required":["capability","version","bump","changeId","archivedAt","commit","summary"],"properties":{"capability":{"type":"string"},"version":{"type":"string"},"bump":{"enum":["major","minor","patch",null]},"changeId":{"type":["string","null"]},"archivedAt":{"type":["string","null"]},"commit":{"type":["string","null"]},"summary":{"type":["string","null"]},"previousVersion":{"type":["string","null"]}}},
+    "Request": {"type":"object","required":["op"],"properties":{"op":{"type":"string"},"args":{"type":"object"},"phase":{"enum":["preview","apply"]},"token":{"type":"string","pattern":"^[0-9a-f]{64}$"}},"additionalProperties":false}
+  }
+}

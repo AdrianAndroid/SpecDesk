@@ -1,0 +1,15 @@
+openspecDir: openspec
+adrDir: docs/adr
+standardsDir: docs/standards
+architectureDir: docs/architecture
+docsDir: docs
+lint:
+  - name: eslint
+    command: [eslint, '.', '--format', json]
+plugins:
+  agent-harness:
+    name: Agent Harness
+    enabled: false
+    kind: cli
+    command: harness
+    capabilities: [ai.context.build, ai.propose, ai.review, ai.apply_diff, ai.session.open]

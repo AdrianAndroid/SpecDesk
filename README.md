@@ -1,0 +1,53 @@
+# SpecDesk
+
+SpecDesk 是本地仓库治理工作台。Git 文件是唯一事实源；CLI 和 Web 调用同一个 core。不会开户、部署、上传仓库内容或自动 push。
+
+## 构建与启动
+
+需要 Node.js 22+、npm 和 Git；新建默认 OpenSpec 变更、校验、归档另需 `openspec`（已验证 1.17）。
+
+```sh
+npm ci
+npm test
+npm run build
+./bin/specdesk overview --json
+./bin/specdesk --repo /path/to/repo ui
+```
+
+`ui` 只绑定随机 `127.0.0.1` 端口，默认打开浏览器，一次性链接不能重复兑换；当前浏览器同一端口可刷新。`--no-open` 只输出启动地址，`--idle 0` 可关闭默认 30 分钟空闲退出。Ctrl+C 停止。
+
+## 命令
+
+| 命令 | 内容 |
+|---|---|
+| `specdesk` / `overview` / `version` | 总览、正式及待发布版本 |
+| `change list/show/new/validate/archive` | OpenSpec 投影、骨架、严格校验和归档 |
+| `standards list/validate` | 规范、lint 配置和校验结果 |
+| `adr list/show/new/status` | ADR 列表、详情、骨架、状态流转 |
+| `architecture list` / `doc list/show/toc/check` | 架构和文档 |
+| `git status/diff/commit/push` | Git 状态、diff、提交暂存区、推送已跟踪分支 |
+| `plugin list` / `ai refine/review/draft-adr/summarize-diff/sessions list/apply` | 适配器和离线 AI 草稿 |
+| `skeleton <kind>` / `open <path>` | 缺失目录骨架、系统默认应用或 Finder |
+
+结构化输出加 `--json`，命令参数详见 `--help`。写操作默认只预览，也可以显式用 `--dry-run`。核对后以 `--yes` 确认；要和此前预览严格绑定，使用 `--yes --confirm <token>`（token 来自 JSON 预览）。Git commit 仅提交暂存区；push 不使用 force，且必须已配置 upstream。审计写入 Git 元数据下的 `specdesk-audit.jsonl`。只对信任的仓库运行 lint、OpenSpec 和 Git 写操作；它们可能执行本地工具或仓库 Git hooks。
+
+## 仓库约定
+
+默认读取 `openspec/{specs,changes}`、`docs/{adr,standards,architecture}`、`AGENTS.md`、`README.md`。复制 [配置示例](specdesk.config.example.yml) 为 `specdesk.config.yml` 可覆盖路径、lint 和插件声明。lint 的 `command` 建议写 argv 数组，预览不会执行。Markdown 原始 HTML 和外部图片不会加载；本地位图限定到已配置文档目录。
+
+版本不是 npm 包版本。在 change 的 `proposal.md` 前置元数据声明 `versions: { capability-name: { version: 1.2.0, bump: minor } }`；只有已归档版本和 spec 文件显式声明的版本进入正式版本。未归档仅显示 pending。项目版本取各能力正式版本的最大值，不生成版本号。关联字段可在前置元数据声明，例如 `branch`、`commit`、`adrs`、`architecture`。
+
+## 插件与 AI
+
+`plugin list` 展示 CLI/HTTP/MCP 的静态能力契约，首版不启动适配器，不调用模型。`ai refine <id> --json` 等命令可以把结果重定向至本地临时文件。草稿导入支持 `{"files":[{"path":"docs/example.md","baseHash":"<当前原文件 SHA-256>","content":"<新全文>"}]}`。CLI `ai apply <draft.json> --dry-run` 和 Web「导入草稿」共用校验、diff 和确认；支持已存在的非 ADR、非 OpenSpec 文档，不自动提交。不提供部分 hunk、真实任务/会话或模型执行。
+
+## 打包（不发布）
+
+运行 `npm pack`，或用 `npm install -g /path/to/specdesk-0.1.0.tgz` 安装本地包。Vite 产物随包一起分发，运行端不需 Bun、Vite 或开发服务器。将来发布前需用 `npm view specdesk --registry=https://registry.npmjs.org` 重新确认名称和发布权限；当前不执行 npm 发布。
+
+## 已知限制
+
+- 自定义目录可读取和新建骨架；归档只对默认 `openspec` 目录开放，并要求全部任务完成及严格校验通过。当前归档预览显示变更范围、校验结果与命令，不模拟完整合并 diff。
+- CLI 的 Mermaid 检查只识别图表声明；完整渲染与错误降级由浏览器负责。外部图片和 SVG 不由仓库资源接口提供。
+- git diff 不包含未跟踪文件的内容；目前没有 repo 全文搜索，也不管理暂存区。打开文件走系统关联应用。
+- 多文件写回为逐文件更新；若中途失败，明确返回已写入路径，不承诺跨文件原子性。
