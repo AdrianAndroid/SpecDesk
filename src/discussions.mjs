@@ -48,9 +48,18 @@ export function discussions(w,provider) {
     if(paths.length>10 || paths.some(p=>typeof p!=='string'||!p.endsWith('.md'))) fail('INVALID_INPUT','最多绑定 10 份 Markdown');
     const sources=paths.map(p=>{ const d=document(w,p);return {path:d.path,title:d.title,content:d.content.slice(0,8000)}; });
     const item={id:randomUUID(),topic:trim(args.topic,100),mode:sources.length?'reference':'requirement',sources,messages:[],history:[],revision:0,draft:normalizeDraft(),confirmed:[],review:null,publication:null,startedAt:null,approvedModel:null};
+    item.modelRef=provider.defaultRef?.()||'env';
     save(item);return view(item);
   }
-  function view(s) {return {...s,sources:s.sources.map(({path,title})=>({path,title})),provider:provider.status()};}
+  const modelRef=s=>s.modelRef || 'env';
+  function view(s) {return {...s,modelRef:modelRef(s),sources:s.sources.map(({path,title})=>({path,title})),provider:provider.status(modelRef(s))};}
+  function select(id,ref) {
+    if(running.has(id))fail('STALE_PREVIEW','请先停止本轮讨论');
+    const s=read(id);
+    if(typeof ref!=='string'||(ref!=='env'&&!provider.status(ref).model))fail('NOT_FOUND','找不到模型配置');
+    if(modelRef(s)!==ref) {s.modelRef=ref;s.approvedModel=null;save(s);}
+    return view(s);
+  }
   function prepare(s,kind) {
     const slug=s.draft.title.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,50).replace(/-$/,'');
     const id=`${kind==='summary'?'summary':'add'}-${slug||'discussion'}-${s.id.slice(0,8)}`;
@@ -67,10 +76,11 @@ export function discussions(w,provider) {
     running.add(id);
     try {
       let reply,citations=[];
-      const state=provider.status();
+      const ref=modelRef(s), state=provider.status(ref), binding=state.binding??state.model;
+      s.modelRef=ref;
       if(approve.test(text)) {
-        if(!state.ready||args.approvedModel!==state.model)fail('INVALID_INPUT','模型不可用或已变化');
-        s.approvedModel=state.model;reply='已允许将此会话内容和右侧列出的引用发送给该模型。现在可以继续讨论。';
+        if(!state.ready||args.approvedModel!==binding)fail('INVALID_INPUT','模型不可用或已变化，请刷新会话');
+        s.approvedModel=binding;reply='已允许将此会话内容和右侧列出的引用发送给该模型。现在可以继续讨论。';
       } else if(full.test(text)) {
         s.showDraft=true;reply='已在右侧展开完整草稿；没有写入仓库。';
       } else if(start.test(text)) {
@@ -90,8 +100,9 @@ export function discussions(w,provider) {
         else reply=prepare(s,s.mode==='requirement'?'requirement':'summary');
       } else {
         if(!state.ready)fail('TOOL_MISSING',state.reason||'Pi 未启用');
-        if(s.approvedModel!==state.model)fail('FORBIDDEN','请查看模型和引用范围，然后在聊天中说「允许发送」');
-        const result=await provider.respond({topic:s.topic,mode:s.mode,history:s.messages.slice(-12).map(m=>({role:m.role,text:m.text.slice(0,3000)})),draft:s.draft,confirmed:s.confirmed,sources:s.sources,text},{signal,emit,root:w.root});
+        if(s.approvedModel!==binding)fail('FORBIDDEN','请查看模型和引用范围，然后在聊天中说「允许发送」');
+        if(args.approvedModel!==binding)fail('STALE_PREVIEW','当前页面显示的模型已变化，请刷新会话后重试');
+        const result=await provider.respond({topic:s.topic,mode:s.mode,history:s.messages.slice(-12).map(m=>({role:m.role,text:m.text.slice(0,3000)})),draft:s.draft,confirmed:s.confirmed,sources:s.sources,text},{signal,emit,root:w.root,modelRef:ref,binding});
         signal.throwIfAborted();
         reply=trim(result.reply,16000);
         if(!reply)fail('PROVIDER_FAILED','Pi 未返回可显示内容');
@@ -110,7 +121,7 @@ export function discussions(w,provider) {
       save(s); return view(s);
     } finally {running.delete(id);}
   }
-  return {index,create,read:id=>view(read(id)),turn};
+  return {index,create,read:id=>view(read(id)),turn,select};
 }
 
 export function stageEvidence(change) {

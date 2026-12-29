@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { execute, actions } from './core.mjs';
 import { discussions } from './discussions.mjs';
 import { piProvider } from './pi.mjs';
+import { modelSettings } from './model-settings.mjs';
 import { allowed, assetTypes, disk, fail, failure, readDoc, success, workspace } from './repository.mjs';
 
 const build = fileURLToPath(new URL('../dist/',import.meta.url));
@@ -20,7 +21,7 @@ async function body(req) {
 function send(res,status,data,type='application/json; charset=utf-8') {
   res.writeHead(status,{'Content-Type':type}); res.end(Buffer.isBuffer(data) || typeof data==='string' ? data : JSON.stringify(data));
 }
-export async function serve(root,{idleSeconds=1800,staticDir=build,provider=piProvider()}={}) {
+export async function serve(root,{idleSeconds=1800,staticDir=build,models=modelSettings(),provider=piProvider(process.env,models)}={}) {
   if (!fs.existsSync(path.join(staticDir,'index.html'))) fail('NOT_FOUND','Web 尚未构建，请运行 npm run build');
   const w=workspace(root), discussion=discussions(w,provider); let bootstrap=nonce(), session, origin, cookieName, idle;
   const previews=new Map();
@@ -46,6 +47,19 @@ export async function serve(root,{idleSeconds=1800,staticDir=build,provider=piPr
         if(!session || !(req.headers.cookie||'').split(/;\s*/).includes(`${cookieName}=${session}`)) fail('FORBIDDEN','未连接到 SpecDesk 本地服务');
         if(req.method==='GET' && u.pathname==='/api/health') return send(res,200,success({connected:true}));
         touch();
+        if(u.pathname==='/api/models') {
+          if(req.method==='GET') return send(res,200,success(models.list()));
+          if(req.method==='POST') {
+            const args=await body(req);
+            return send(res,200,success(args.action==='default'?models.makeDefault(args.id):models.save(args)));
+          }
+        }
+        if(u.pathname==='/api/models/test'&&req.method==='POST') {
+          const {profile,key}=models.testProfile(await body(req));
+          return send(res,200,success(await provider.test(profile,key)));
+        }
+        const selectModel=u.pathname.match(/^\/api\/discussions\/([0-9a-f-]{36})\/model$/);
+        if(selectModel&&req.method==='POST')return send(res,200,success(discussion.select(selectModel[1],(await body(req)).ref)));
         if(u.pathname==='/api/discussions') {
           if(req.method==='GET') return send(res,200,success(discussion.index()));
           if(req.method==='POST') return send(res,201,success(discussion.create(await body(req))));
@@ -96,7 +110,7 @@ export async function serve(root,{idleSeconds=1800,staticDir=build,provider=piPr
       return send(res,200,fs.readFileSync(f),mime[path.extname(p)]||'application/octet-stream');
     } catch(e) {
       if(res.destroyed) return;
-      const status=({ FORBIDDEN:403,NOT_FOUND:404,INVALID_PATH:400,INVALID_INPUT:400,TOO_LARGE:413,STALE_PREVIEW:409,ALREADY_EXISTS:409,VALIDATION_FAILED:422,NO_CHANGES:409,TOOL_MISSING:424,COMMAND_FAILED:422,UNSUPPORTED:422 })[e.code] || 500;
+      const status=({ FORBIDDEN:403,NOT_FOUND:404,INVALID_PATH:400,INVALID_INPUT:400,TOO_LARGE:413,STALE_PREVIEW:409,ALREADY_EXISTS:409,VALIDATION_FAILED:422,NO_CHANGES:409,TOOL_MISSING:424,COMMAND_FAILED:422,UNSUPPORTED:422,MODEL_AUTH_FAILED:422,MODEL_NOT_FOUND:422,PROVIDER_FAILED:502,CREDENTIAL_UNAVAILABLE:422,SETTINGS_BUSY:409 })[e.code] || 500;
       return send(res,status,failure(e));
     }
   });

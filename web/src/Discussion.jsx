@@ -26,7 +26,7 @@ export async function streamTurn(id,payload,signal,delta) {
     throw Error('讨论连接已断开；可以重新打开会话检查结果。');
   } finally {await reader.cancel().catch(()=>{});}
 }
-export function DiscussionChat({session,onUpdate}) {
+export function DiscussionChat({session,onUpdate,onSettings,models,onSelect}) {
   const [text,setText]=useState(''),[reply,setReply]=useState(''),[outgoing,setOutgoing]=useState(''),[error,setError]=useState(null);
   const job=useRef(null),end=useRef(null);
   useEffect(()=>()=>job.current?.abort(),[]);
@@ -34,13 +34,13 @@ export function DiscussionChat({session,onUpdate}) {
   async function send(e){
     e.preventDefault();const value=text.trim();if(!value||job.current)return;
     const ctl=new AbortController();job.current=ctl;setError(null);setOutgoing(value);setText('');setReply('');
-    try {onUpdate(await streamTurn(session.id,{text:value,revision:session.revision,review:session.review?.plan.token,approvedModel:session.provider.model},ctl.signal,fragment=>setReply(v=>v+fragment)));}
+    try {onUpdate(await streamTurn(session.id,{text:value,revision:session.revision,review:session.review?.plan.token,approvedModel:session.provider.binding??session.provider.model},ctl.signal,fragment=>setReply(v=>v+fragment)));}
     catch(e){setText(value);setError(ctl.signal.aborted?'已停止本轮生成。':e.message);}
     finally {job.current=null;setOutgoing('');setReply('');}
   }
   const history=[...session.messages,...(outgoing?[{role:'user',text:outgoing},{role:'assistant',text:reply||'正在处理…'}]:[])];
   return <section className="chat-panel panel"><header><div><div className="eyebrow">GOVERNANCE ASSISTANT</div><h1>{session.draft.title||session.topic||'讨论新需求'}</h1><small>会话和逐轮草稿只保存在本机。</small></div></header>
-    {!session.provider.ready?<div className="chat-callout" role="status">Pi 未启用：{session.provider.reason}。请参考 README 配置后重启 SpecDesk，现有仓库功能不受影响。</div>:session.approvedModel!==session.provider.model&&<div className="chat-callout">模型：<strong>{session.provider.model}</strong>。对话和右侧列出的文档摘录将发送到该模型服务；认可后在对话里说「允许发送」。</div>}
+    <div className="chat-callout" role="status">{session.provider.ready?<>模型：<strong>{session.provider.model}</strong>{session.provider.target&&<> · {session.provider.target}</>}{session.approvedModel!==(session.provider.binding??session.provider.model)&&<p>对话和右栏列出的文档摘录会发送给该模型。认可后请在聊天里说「允许发送」。</p>}</>:<p>Pi 未启用：{session.provider.reason}。模型配置可在设置中保存；Pi SDK 安装见 README。</p>}<div className="actions"><button type="button" onClick={onSettings} disabled={!!outgoing}>去设置</button>{!!models?.profiles.length&&<select aria-label="会话模型" value={session.modelRef} disabled={!!outgoing} onChange={e=>onSelect(e.target.value)}><option value="env">终端配置</option>{models.profiles.map(p=><option key={p.id} value={p.id}>{p.name} / {p.modelId}</option>)}</select>}</div></div>
     <div className="chat-history" aria-label="讨论消息">{!history.length&&<p className="empty">直接说你想做什么，或问这份文档的要点。草稿会在右栏随讨论更新。</p>}{history.map((m,i)=><div key={i} className={`chat-message ${m.role}`}><b>{m.role==='user'?'你':'治理助理'}</b><p>{m.text}</p>{m.citations?.map(p=><a key={p} href={`?doc=${encodeURIComponent(p)}`} target="_blank" rel="noopener noreferrer">↗ {p}</a>)}</div>)}<div ref={end}/></div>
     {error&&<div className="alert" role="alert">{error}</div>}
     <form className="chat-compose" onSubmit={send}><textarea aria-label="讨论输入" maxLength={8000} rows={2} placeholder="说说你的想法，或说「审阅草稿」…" value={text} onChange={e=>setText(e.target.value)}/>{outgoing?<button type="button" onClick={()=>job.current?.abort()}>停止</button>:<button className="primary" disabled={!text.trim()}>发送</button>}</form>

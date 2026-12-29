@@ -43,16 +43,17 @@ npm run build
 
 ### 启用 Pi 治理助理
 
-需要 Node.js 22.19+ 和自备的模型 API Key。Pi 不随主包分发，安装到独立目录：
+需要 Node.js 22.19+。Pi 不随主包分发，安装到独立目录：
 
 ```sh
 npm install --prefix "$HOME/.local/share/specdesk/pi" @earendil-works/pi-coding-agent@1.12.0
 export SPECDESK_PI_HOME="$HOME/.local/share/specdesk/pi"
-export SPECDESK_PI_PROVIDER=anthropic
-export SPECDESK_PI_MODEL=claude-sonnet-4-6
-# 用自己的凭证管理方式注入 SPECDESK_PI_API_KEY，不要提交到仓库。
 ./bin/specdesk ui
 ```
+
+点击右上角「设置」，或在讨论页点「去设置」。添加 OpenAI 兼容供应商，填写显示名称、Base URL（例如 `https://api.example.com/v1`，不要添加 `/chat/completions`）、模型 ID 和 API Key。需要支持流式 Chat Completions。非 HTTPS 只允许回环地址；无认证的服务可留空 Key。「测试连接」只发送固定测试消息，不发送对话或仓库内容。
+
+配置保存在 `~/.config/specdesk/models.json`，本机各仓库共用；API Key 仅存 macOS 钥匙串。可添加多个配置，设默认项或在聊天中手动选择会话模型。已创建的会话不跟随默认项；更换会话模型，或修改它的地址、模型 ID 或凭证后，须重新允许发送。原有终端方式仍可通过 `SPECDESK_PI_PROVIDER`、`SPECDESK_PI_MODEL`、`SPECDESK_PI_API_KEY` 配置；不要把凭证写入仓库。
 
 1. 点击「讨论新需求」，或从归档点「回顾与讨论」，从架构/规范 Markdown 点「讨论这份文档」。
 2. 查看模型与右栏引用范围，在聊天里说「允许发送」。后续对话及这些 Markdown 摘录可发送给所选模型，Pi 不获取其他仓库文件、shell、Git 或写入工具。

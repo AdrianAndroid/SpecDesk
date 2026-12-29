@@ -1,0 +1,9 @@
+.model-list{display:grid;gap:8px;margin:16px 0}
+.model-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px}
+.model-row>div:first-child{min-width:0;overflow-wrap:anywhere}
+.model-row small{display:block;margin-top:4px}
+.model-row .actions{flex-shrink:0}
+.model-form{margin-top:16px}
+.model-form .remove-key{display:flex;align-items:center;gap:8px}
+.model-form .remove-key input{width:auto;margin:0}
+@media(max-width:480px){.model-row{align-items:flex-start;flex-direction:column}}

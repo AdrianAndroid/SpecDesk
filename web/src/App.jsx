@@ -5,6 +5,7 @@ import taskLists from 'markdown-it-task-lists';
 import hljs from 'highlight.js/lib/common';
 import './style.css';
 import './discussion.css';
+import { ModelSettings } from './ModelSettings.jsx';
 import { DiscussionChat, DiscussionResult } from './Discussion.jsx';
 
 const navigation=[['overview','◫','总览','overview'],['changes','◈','需求演进','change list'],['standards','☷','代码规范','standards list'],['architecture','◇','架构与 ADR','architecture list'],['docs','▤','文档','doc list'],['git','⌘','Git','git status'],['plugins','⬡','插件与 AI','plugin list']];
@@ -90,6 +91,7 @@ function App(){
   const [doc,setDoc]=useState(null),[selection,setSelection]=useState(null),[validation,setValidation]=useState(null),[agent,setAgent]=useState(null),[filter,setFilter]=useState('all');
   const [dialog,setDialog]=useState(null),[pending,setPending]=useState(false);
   const [discussion,setDiscussion]=useState(null),[discussions,setDiscussions]=useState([]),[evidence,setEvidence]=useState(null);
+  const [models,setModels]=useState({profiles:[],defaultId:null}),[showModels,setShowModels]=useState(false);
   const initialDiscussion=useRef(new URLSearchParams(location.search).get('discussion'));
   const discussionId=useRef(null);
   const dialogRef=useRef(null);
@@ -131,13 +133,26 @@ function App(){
   async function newDiscussion(paths=[],topic='') {
     try {showDiscussion(await post('/api/discussions',{paths,topic}));await refreshDiscussions();}catch(e){handle(e);}
   }
-  useEffect(()=>{if(connection!=='connected')return;void refreshDiscussions().catch(handle);if(initialDiscussion.current){void resumeDiscussion(initialDiscussion.current);initialDiscussion.current=null;}},[connection]);
+  const refreshModels=()=>request('/api/models').then(setModels);
+  const openModels=()=>{void refreshModels().then(()=>setShowModels(true),handle);};
+  async function saveModel(args){
+    const data=await post('/api/models',args);setModels(data);
+    const id=discussionId.current;if(!id)return;
+    try {
+      let current=await request(`/api/discussions/${id}`);
+      if(!args.id&&current.modelRef==='env'&&!current.provider.ready&&!current.messages.length&&data.profiles.length===1)
+        current=await post(`/api/discussions/${id}/model`,{ref:data.defaultId});
+      if(discussionId.current===id)setDiscussion(current);
+    }catch(e){handle(e);}
+  }
+  const chooseModel=ref=>{const id=discussionId.current;if(id)void post(`/api/discussions/${id}/model`,{ref}).then(value=>{if(discussionId.current===id)setDiscussion(value);},handle);};
+  useEffect(()=>{if(connection!=='connected')return;void refreshModels().catch(handle);void refreshDiscussions().catch(handle);if(initialDiscussion.current){void resumeDiscussion(initialDiscussion.current);initialDiscussion.current=null;}},[connection]);
   const updateDiscussion=value=>{if(discussionId.current===value.id)setDiscussion(value);void refreshDiscussions().catch(handle);if(value.publication)setRefresh(v=>v+1);};
   const chooseChange=c=>{setSelection(c);setEvidence(null);setAgent(null);if(c.files.length)openDoc(c.files.find(p=>p.endsWith('/proposal.md'))||c.files[0]);api('change.evidence',{id:c.directory}).then(data=>setEvidence({...data,id:c.directory}),handle);};
   const chooseAdr=a=>{setSelection(a);openDoc(a.path);};
   const printVersions=v=><><div className="version-current"><strong>{v.projectVersion||'尚未发布'}</strong><span>当前项目版本</span></div><Rows>{v.capabilities.map(c=><Row key={c.capability} title={c.capability} sub={c.previousVersion?`上一版本 ${c.previousVersion}`:null} end={c.version}/>)}</Rows>{v.pending.length>0&&<p className="muted">待发布：{v.pending.map(c=>`${c.capability} ${c.version}`).join('、')}</p>}</>;
   return <div className="layout">
-    <header className="appbar"><div className="brand"><span className="logo">S</span><b>SpecDesk</b><span className="divider"/><span className="repo">{summary?.repository||'Repository workspace'}</span></div><div className="bar-actions"><span className="local-tag"><i/>本地工作台</span><span className="branch">⌘ {summary?.git.branch||'—'}</span><button aria-label="切换主题" title="切换主题" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?'☀':'◐'}</button></div></header>
+    <header className="appbar"><div className="brand"><span className="logo">S</span><b>SpecDesk</b><span className="divider"/><span className="repo">{summary?.repository||'Repository workspace'}</span></div><div className="bar-actions"><span className="local-tag"><i/>本地工作台</span><span className="branch">⌘ {summary?.git.branch||'—'}</span><button disabled={connection!=='connected'} onClick={openModels}>设置</button><button aria-label="切换主题" title="切换主题" onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?'☀':'◐'}</button></div></header>
     <nav className="sidebar" aria-label="工作区导航"><div className="eyebrow">WORKSPACE</div>{navigation.map(([key,icon,title])=><button className={cls('nav-item',key===section&&'active')} key={key} onClick={()=>setPage(key)}><span>{icon}</span>{title}</button>)}{connection==='connected'&&<div className="discussion-nav"><button className="nav-item" onClick={()=>newDiscussion()}>＋ 讨论新需求</button>{discussions.length>0&&<><div className="eyebrow">讨论记录</div>{discussions.slice(0,12).map(s=><button title={s.title} className={cls('nav-item',discussion?.id===s.id&&'active')} key={s.id} onClick={()=>resumeDiscussion(s.id)}>{s.title}</button>)}</>}</div>}<div className="sidebar-bottom"><i/> Git 仓库 · 唯一事实源 <small>本地回环 / v0.1</small></div></nav>
     <main id="main" className="main">
       <div className="breadcrumb">工作区 <span>/</span> {navigation.find(i=>i[0]===section)[2]}{doc&&<><span>/</span>{doc.path.split('/').at(-1)}</>}</div>
@@ -146,7 +161,7 @@ function App(){
       {connection==='connected'&&<>
         {issue&&<div role="alert" className="alert">{issue.code}: {issue.message}{issue.details&&<pre>{JSON.stringify(issue.details,null,2)}</pre>}<button onClick={()=>setIssue(null)}>关闭</button></div>}
         {notice&&<div role="status" className="notice">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
-        {discussion?<DiscussionChat key={discussion.id} session={discussion} onUpdate={updateDiscussion}/>:<>
+        {discussion?<DiscussionChat key={discussion.id} session={discussion} onUpdate={updateDiscussion} onSettings={openModels} models={models} onSelect={chooseModel}/>:<>
         {busy&&<p className="muted" role="status">正在读取仓库…</p>}
         <div className="page-title"><div><div className="eyebrow">REPOSITORY GOVERNANCE</div><h1>{doc?.title||navigation.find(i=>i[0]===section)[2]}</h1><p>{doc?.path||({overview:'从仓库文件查看需求、规范、架构和交付状态。',changes:'OpenSpec 变更、任务进度与能力版本。',standards:'规范正文、配置与显式执行的校验工具。',architecture:'阅读架构演进与决策记录。',docs:'浏览仓库 Markdown、结构图和资源。',git:'检查工作区与暂存区，再确认提交或推送。',plugins:'查看适配器契约与供应商无关的离线草稿。'})[section]}</p></div><button onClick={()=>{setValidation(null);setRefresh(v=>v+1);}}>↻ 刷新</button></div>
         {doc&&<Panel title="文档正文" action={<div className="actions"><button onClick={()=>perform('doc.check',{path:doc.path})}>检查链接</button><a className="button" href={rawURL(doc.path)} target="_blank" rel="noopener noreferrer">原文 ↗</a><button onClick={()=>{setDoc(null);setTarget({path:null});history.replaceState(null,'',location.pathname);}}>关闭文档</button></div>}><Document doc={doc} theme={theme} open={openDoc}/></Panel>}
@@ -178,6 +193,7 @@ function App(){
       {doc?.toc.length>0&&<div className="context-block"><h3>页内目录</h3>{doc.toc.map(t=><a key={t.anchor} style={{paddingInlineStart:Math.max(0,t.level-1)*10+8}} href={`#${encodeURIComponent(t.anchor)}`}>{t.text}</a>)}</div>}
       {doc?.kind==='markdown'&&!selection?.progress&&<div className="context-block"><h3>治理助理</h3><button onClick={()=>newDiscussion([doc.path],doc.title)}>讨论这份文档</button></div>}</>}
     </aside>
+    {showModels&&<ModelSettings data={models} onClose={()=>setShowModels(false)} onSave={saveModel} onTest={args=>post('/api/models/test',args)} onDefault={async id=>setModels(await post('/api/models',{action:'default',id}))}/>}
     <dialog ref={dialogRef} onCancel={e=>{e.preventDefault();if(!pending)setDialog(null);}}>{dialog&&<form onSubmit={modalSubmit}><div className="dialog-head"><div><div className="eyebrow">REVIEW REQUIRED</div><h2>{schemas[dialog.op][0]}</h2></div><button type="button" disabled={pending} onClick={()=>setDialog(null)} aria-label="关闭弹窗">×</button></div><div className="dialog-body">{dialog.error&&<div role="alert" className="alert">{dialog.error.message}{dialog.error.details&&<pre>{JSON.stringify(dialog.error.details,null,2)}</pre>}</div>}{!dialog.plan?schemas[dialog.op][1].map(([k,title,placeholder])=><label key={k}>{title}{Array.isArray(placeholder)?<select required value={dialog.fields[k]||''} onChange={e=>revise(k,e.target.value)}><option value="">选择状态</option>{placeholder.map(s=><option key={s} value={s}>{statusName[s]}</option>)}</select>:placeholder==='json'?<textarea required rows={9} value={dialog.fields[k]||''} onChange={e=>revise(k,e.target.value)} placeholder='{"files":[…]}'/>:<input required value={dialog.fields[k]||''} onChange={e=>revise(k,e.target.value)} placeholder={placeholder}/>}</label>):<><p>下面是拟执行内容，仓库尚未被此操作修改。</p>{dialog.plan.scope&&<pre>{JSON.stringify(dialog.plan.scope,null,2)}</pre>}{dialog.plan.command&&<pre>{dialog.plan.command.join(' ')}</pre>}{dialog.plan.target&&<p>目标：{dialog.plan.target}</p>}{dialog.plan.commits&&<pre>{dialog.plan.commits}</pre>}{dialog.plan.validation&&<pre>{JSON.stringify(dialog.plan.validation,null,2)}</pre>}{dialog.plan.diff&&<pre>{dialog.plan.diff}</pre>}{dialog.plan.files?.map(f=><pre key={f.path}>{f.diff}</pre>)}</>}</div><div className="dialog-footer"><button type="button" disabled={pending} onClick={()=>dialog.plan?setDialog(d=>({...d,plan:null,error:null})):setDialog(null)}>{dialog.plan?'返回修改':'取消'}</button><button className="primary" disabled={pending}>{pending?'处理中…':dialog.plan?'确认并执行':'检查并预览'}</button></div></form>}</dialog>
   </div>;
 }
