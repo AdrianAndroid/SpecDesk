@@ -79,9 +79,32 @@ Web 不再提供聊天和模型供应商设置，不需要安装 Pi 或配置密
 
 每个 SpecDesk 服务为当前仓库维持一个 Shell。收起、切页、归档需求或刷新不结束会话；刷新后重新展开即可接回。「结束会话」须单独确认；Shell 退出或服务停止（含空闲退出）后不可恢复。若要长时间使用，可用 `specdesk ui --idle 0` 禁用空闲退出。最近输出只保存在服务内存中，不写入仓库。
 
-## 打包（不发布）
+## 本地开发：用全局命令打开其他仓库
 
-运行 `npm pack`，或用 `npm install -g /path/to/specdesk-0.1.0.tgz` 安装本地包。Vite 产物随包一起分发，运行端不需 Bun、Vite 或开发服务器。将来发布前需用 `npm view specdesk --registry=https://registry.npmjs.org` 重新确认名称和发布权限；当前不执行 npm 发布。
+在 **SpecDesk 源码目录**执行一次 `npm link`，把全局 `specdesk` 命令链接到当前源码。需要 Node.js 22.12+、npm 和 Git；不需要打包或反复安装。
+
+```bash
+npm ci             # 首次准备依赖；已安装可跳过
+npm run build      # 首次使用 Web 前生成页面产物
+npm link           # 同一个源码目录和 npm 环境只需链接一次
+command -v specdesk
+specdesk --help
+```
+
+链接后，用全局命令打开**另一个 Git 仓库**：
+
+```bash
+cd /path/to/another-project
+specdesk ui
+```
+
+也可以在任意目录运行 `specdesk --repo /path/to/another-project ui`。打开工作台不需要先初始化项目；可在底部终端运行 `pwd`，确认当前目录是目标仓库的根目录。
+
+- **改 SpecDesk 的 Web 界面**：回到源码目录运行 `npm run build`，再重启 `specdesk ui`。
+- **只改 SpecDesk 的 CLI 或服务端**：重启 `specdesk ui` 即可，不用重新链接或安装。
+- **只改目标仓库的文档、配置或 Git 状态**：不需要构建或重新链接，按需刷新页面。
+
+测试结束按 `Ctrl+C` 停止服务。不再需要全局链接时，可运行 `npm unlink -g specdesk`。
 
 ## 已知限制
 
