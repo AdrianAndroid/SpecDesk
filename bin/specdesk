@@ -29,7 +29,7 @@ function invoke(op,args,opts={}) {
 function cmd(parent,syntax,desc,op,buildArgs=()=>({}),opts=[]) {
   const c=parent.command(syntax).description(desc);
   for(const [flag,help] of opts) c.option(flag,help);
-  if(actions.includes(op)) c.option('--dry-run','只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
+  if(actions.includes(op)||op==='discussion.publish') c.option('--dry-run','只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
   return c.action((...args)=>{ const options=args.at(-2); invoke(op,buildArgs(args.slice(0,-2),options),options); });
 }
 const id=([id])=>({id}), pathArg=([path])=>({path}), pair=([id,title])=>({id,title});
@@ -40,6 +40,8 @@ cmd(program,'skeleton <kind>','生成缺失目录骨架','skeleton.create',([kin
 cmd(program,'open <path>','用系统默认应用打开，或在 Finder 中显示','open',([path],o)=>({path,reveal:o.reveal}),[['--reveal','在文件管理器中显示']]);
 const change=group('change','OpenSpec 变更');
 cmd(change,'list','列出变更','change.list'); cmd(change,'show <id>','读取变更','change.show',id); cmd(change,'validate <id>','OpenSpec 严格校验','change.validate',id); cmd(change,'new <id> <title>','创建变更骨架','change.new',pair); cmd(change,'archive <id>','使用 OpenSpec 归档','change.archive',id);
+cmd(change,'evidence <id>','列出阶段证据与相关文档','change.evidence',id);
+cmd(group('discussion','对话定稿'),'publish <draft-file>','预览并写入需求或总结','discussion.publish',([file])=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{fail('INVALID_INPUT','无法读取草稿 JSON');}});
 const standards=group('standards','代码规范与 lint');
 cmd(standards,'list','列出规范和 lint 命令','standards.list'); cmd(standards,'validate <name>','明确确认后执行 lint','standards.validate',([name])=>({name}));
 const adr=group('adr','架构决策记录');

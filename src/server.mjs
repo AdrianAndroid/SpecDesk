@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { execute, actions } from './core.mjs';
+import { discussions } from './discussions.mjs';
+import { piProvider } from './pi.mjs';
 import { allowed, assetTypes, disk, fail, failure, readDoc, success, workspace } from './repository.mjs';
 
 const build = fileURLToPath(new URL('../dist/',import.meta.url));
@@ -18,9 +20,9 @@ async function body(req) {
 function send(res,status,data,type='application/json; charset=utf-8') {
   res.writeHead(status,{'Content-Type':type}); res.end(Buffer.isBuffer(data) || typeof data==='string' ? data : JSON.stringify(data));
 }
-export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
+export async function serve(root,{idleSeconds=1800,staticDir=build,provider=piProvider()}={}) {
   if (!fs.existsSync(path.join(staticDir,'index.html'))) fail('NOT_FOUND','Web 尚未构建，请运行 npm run build');
-  const w=workspace(root); let bootstrap=nonce(), session, origin, cookieName, idle;
+  const w=workspace(root), discussion=discussions(w,provider); let bootstrap=nonce(), session, origin, cookieName, idle;
   const previews=new Map();
   const touch=()=>{ clearTimeout(idle); if(idleSeconds>0) idle=setTimeout(()=>{server.close();server.closeIdleConnections();},idleSeconds*1000).unref(); };
   const server=http.createServer(async(req,res)=>{
@@ -44,8 +46,27 @@ export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
         if(!session || !(req.headers.cookie||'').split(/;\s*/).includes(`${cookieName}=${session}`)) fail('FORBIDDEN','未连接到 SpecDesk 本地服务');
         if(req.method==='GET' && u.pathname==='/api/health') return send(res,200,success({connected:true}));
         touch();
+        if(u.pathname==='/api/discussions') {
+          if(req.method==='GET') return send(res,200,success(discussion.index()));
+          if(req.method==='POST') return send(res,201,success(discussion.create(await body(req))));
+        }
+        const chat=u.pathname.match(/^\/api\/discussions\/([0-9a-f-]{36})(\/turn)?$/);
+        if(chat && !chat[2] && req.method==='GET') return send(res,200,success(discussion.read(chat[1])));
+        if(chat?.[2] && req.method==='POST') {
+          const args=await body(req);
+          const controller=new AbortController();
+          const timer=setTimeout(()=>controller.abort(),120000);
+          res.on('close',()=>controller.abort());
+          res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8'});
+          const frame=value=>{if(!res.destroyed)res.write(`${JSON.stringify(value)}\n`);};
+          try {frame({type:'done',data:await discussion.turn(chat[1],args,{signal:controller.signal,emit:text=>frame({type:'delta',text})})});}
+          catch(e) {frame({type:'error',error:controller.signal.aborted?{code:'CANCELLED',message:'本轮已取消或超时'}:failure(e).error});}
+          finally {clearTimeout(timer);touch();res.end();}
+          return;
+        }
         if(req.method==='POST' && u.pathname==='/api/op') {
           const {op,args={},phase,token}=await body(req);
+          if(op==='discussion.publish') fail('FORBIDDEN','请在讨论会话内审阅和定稿');
           if(actions.includes(op) && phase==='apply') {
             const pending=previews.get(token);
             if(!pending || pending.op!==op || pending.expires<Date.now()) fail('STALE_PREVIEW','预览已过期，请重新发起');

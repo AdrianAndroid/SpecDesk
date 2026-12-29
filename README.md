@@ -39,7 +39,26 @@ npm run build
 
 ## 插件与 AI
 
-`plugin list` 展示 CLI/HTTP/MCP 的静态能力契约，首版不启动适配器，不调用模型。`ai refine <id> --json` 等命令可以把结果重定向至本地临时文件。草稿导入支持 `{"files":[{"path":"docs/example.md","baseHash":"<当前原文件 SHA-256>","content":"<新全文>"}]}`。CLI `ai apply <draft.json> --dry-run` 和 Web「导入草稿」共用校验、diff 和确认；支持已存在的非 ADR、非 OpenSpec 文档，不自动提交。不提供部分 hunk、真实任务/会话或模型执行。
+`plugin list` 展示静态能力契约。原有 `ai refine` 和 `ai apply` 仍是离线 CLI；Web「讨论新需求」使用独立的可选 Pi 适配器。
+
+### 启用 Pi 治理助理
+
+需要 Node.js 22.19+ 和自备的模型 API Key。Pi 不随主包分发，安装到独立目录：
+
+```sh
+npm install --prefix "$HOME/.local/share/specdesk/pi" @earendil-works/pi-coding-agent@1.12.0
+export SPECDESK_PI_HOME="$HOME/.local/share/specdesk/pi"
+export SPECDESK_PI_PROVIDER=anthropic
+export SPECDESK_PI_MODEL=claude-sonnet-4-6
+# 用自己的凭证管理方式注入 SPECDESK_PI_API_KEY，不要提交到仓库。
+./bin/specdesk ui
+```
+
+1. 点击「讨论新需求」，或从归档点「回顾与讨论」，从架构/规范 Markdown 点「讨论这份文档」。
+2. 查看模型与右栏引用范围，在聊天里说「允许发送」。后续对话及这些 Markdown 摘录可发送给所选模型，Pi 不获取其他仓库文件、shell、Git 或写入工具。
+3. 中栏发送自然语言，右栏每轮展示修订。「看看完整草稿」展开全文；「审阅草稿」生成 diff；「就按这版定稿」确认当前审阅版本。写普通总结时可说「把总结写成一份文档」。开发不会自动执行；「现在开始开发」仅记录单独的开工指令。
+
+讨论记录仅存于目标仓库的 Git 元数据目录 `specdesk-discussions/`，不提交、不跨机器同步。暂不支持会话内追加引用、原位改写归档/规范、从 Web 自动派发开发。`specdesk change evidence <id>` 查询阶段证据；`specdesk discussion publish <draft.json> --dry-run` 预览定稿，JSON 含 `kind`、`id`、`draft`、可选 `confirmed` 和 `sources`。手动骨架 `specdesk change new` 只保留 CLI。
 
 ## 打包（不发布）
 

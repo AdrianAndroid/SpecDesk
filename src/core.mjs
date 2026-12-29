@@ -4,6 +4,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import yaml from 'yaml';
+import { createPublication } from './publication.mjs';
+import { stageEvidence } from './discussions.mjs';
 import { adrs, adrStatuses, allowed, changeId, changes, checkDoc, defaults, disk, document, fail, gitStatus, readDoc, run, standardFiles, versions, walk, workspace } from './repository.mjs';
 
 const hash = x => createHash('sha256').update(x).digest('hex');
@@ -181,6 +183,7 @@ function context(w, op, a) {
 export function execute(root, op, a = {}, phase, token) {
   ensure(a && typeof a === 'object' && !Array.isArray(a),'INVALID_INPUT','参数必须是对象');
   const w = workspace(root);
+  if(op==='discussion.publish') return createPublication(w,a,phase,token);
   if (actions.includes(op)) return perform(w,op,a,phase,token);
   switch (op) {
     case 'overview': {
@@ -189,6 +192,13 @@ export function execute(root, op, a = {}, phase, token) {
     }
     case 'change.list': return changes(w);
     case 'change.show': return known(changes(w),a.id);
+    case 'change.evidence': {
+      const c=known(changes(w),a.id);
+      const candidates=[...walk(w.root,`${w.config.openspecDir}/specs`),...walk(w.root,w.config.architectureDir),...walk(w.root,w.config.adrDir)];
+      const capabilities=c.files.filter(p=>p.endsWith('/spec.md')&&p.includes('/specs/')).map(p=>p.split('/').at(-2));
+      const related=candidates.filter(p=>capabilities.some(id=>p===`${w.config.openspecDir}/specs/${id}/spec.md`)||document(w,p).frontmatter.changeId===c.id);
+      return {stages:stageEvidence(c),related};
+    }
     case 'change.validate': return run(w.root,'openspec',['validate',changeId(a.id),'--strict']);
     case 'version': return versions(w);
     case 'standards.list': return standardFiles(w);
