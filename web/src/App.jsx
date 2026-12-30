@@ -191,7 +191,7 @@ function App(){
         {issue&&<div role="alert" className="alert">{issue.code}: {issue.message}{issue.details&&<pre>{JSON.stringify(issue.details,null,2)}</pre>}<button onClick={()=>setIssue(null)}>关闭</button></div>}
         {notice&&<div role="status" className="notice">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
         {busy&&<p className="muted" role="status">正在读取仓库…</p>}
-        {!changeKey&&<div className="page-title"><div><div className="eyebrow">REPOSITORY GOVERNANCE</div><h1>{doc?.title||navigation.find(i=>i[0]===section)[2]}</h1><p>{doc?.path||({overview:'从仓库文件查看需求、规范、架构和交付状态。',changes:'OpenSpec 变更、任务进度与能力版本。',standards:'管理项目 Skill。',architecture:'查看当前架构与重要历史版本。',docs:'浏览仓库 Markdown、结构图和资源。',git:'检查工作区与暂存区，再确认提交或推送。',plugins:'查看已配置的工具，复制变更上下文或导入草稿。'})[section]}</p></div><div className="actions">{section==='architecture'&&one?.scenario&&<PromptEditor api={api} scenario={one?.scenario} clip={clip} onError={handle}/>}<button onClick={()=>{setValidation(null);setRefresh(v=>v+1);}}>↻ 刷新</button></div></div>}
+        {!changeKey&&<div className="page-title"><div><div className="eyebrow">REPOSITORY GOVERNANCE</div><h1>{doc?.title||navigation.find(i=>i[0]===section)[2]}</h1><p>{doc?.path||({overview:'从仓库文件查看需求、规范、架构和交付状态。',changes:'OpenSpec 变更、任务进度与能力版本。',standards:'管理项目 Skill。',architecture:'查看当前架构与重要历史版本。',docs:'浏览仓库 Markdown、结构图和资源。',git:'检查工作区与暂存区，再确认提交或推送。',plugins:'查看已配置的工具，复制变更上下文或导入草稿。'})[section]}</p></div><div className="actions">{section==='architecture'&&<PromptEditor api={api}/>}<button onClick={()=>{setValidation(null);setRefresh(v=>v+1);}}>↻ 刷新</button></div></div>}
         {!changeKey&&doc&&<Panel title="文档正文" action={<div className="actions"><button onClick={()=>perform('doc.check',{path:doc.path})}>检查链接</button><a className="button" href={rawURL(doc.path)} target="_blank" rel="noopener noreferrer">原文 ↗</a><button onClick={()=>{setDoc(null);setTarget({path:null});history.replaceState(null,'',location.pathname);}}>关闭文档</button></div>}><Document doc={doc} theme={theme} open={openDoc}/></Panel>}
         {!busy&&section==='overview'&&one&&<>
           <div className="metrics">{[['正式版本',one.versions.projectVersion||'未发布','changes'],['进行中变更',one.activeChanges.length,'changes'],['项目 Skill',one.skillCount??'—','standards'],['工作区改动',one.git.files.length,'git']].map(([n,v,k])=><button key={n} onClick={()=>setPage(k)}><small>{n}</small><strong>{v}</strong><span>查看详情 ↗</span></button>)}</div>
@@ -203,7 +203,7 @@ function App(){
               <Row key="rules" title="项目协作规则" sub="AGENTS.md" end={({installed:'已安装',review:'需要人工检查',missing:'未安装（可选）',append:'可追加'})[two.rules]}/>,
               <Row key="optional" title="工具指令（可选）" end={two.tools.map(t=>`${two.toolTargets[t]}：${({present:'文件齐全',partial:'部分文件',missing:'未选装',review:'需要检查'})[two.toolStatus[t]]}`).join(' · ')}/>,
             ]}</Rows>
-            <div className="actions panel-actions"><button onClick={()=>api('prompt.get',{scenario:'startup'}).then(data=>clip(data.copyText),handle)}>复制项目启动提示词</button><PromptEditor api={api}/>{!two.toolReady&&<button onClick={()=>clip('npm ci # 在 SpecDesk 源码目录运行；安装版请用原安装命令重装')}>复制修复提示</button>}</div>
+            <div className="actions panel-actions"><PromptEditor api={api} scenario="startup" clip={clip} onError={handle}/>{!two.toolReady&&<button onClick={()=>clip('npm ci # 在 SpecDesk 源码目录运行；安装版请用原安装命令重装')}>复制修复提示</button>}</div>
             {two.layout==='occupied'&&<p className="muted">默认治理路径已被占用，请先在 openspec/specdesk/config.yaml 中指定要沿用的目录。</p>}
             {!two.git&&<p className="muted">请先在目标目录初始化 Git 仓库。</p>}
           </Panel>}
@@ -234,9 +234,9 @@ function App(){
         {!busy&&section==='architecture'&&one&&<>
           <Panel title="当前架构">
             {one.overview?<Rows>{[<Row key={one.overview} title="架构总览" sub={one.overview} onClick={()=>openDoc(one.overview)}/>]}</Rows>:<Empty>
-              {one.scenario==='create' && '尚未建立架构总览。复制首次架构分析提示词交给所用的 Agent，确认写入后点击刷新。'}
-              {one.scenario==='organize' && '已有架构文档，尚未指定总览。使用架构整理提示词选择入口。'}
-              {one.scenario==='repair' && '配置的总览路径失效。使用架构修复提示词核对入口。'}
+              {one.scenario==='create' && '尚未建立架构总览。点击右上角「AI 提示词」开始梳理。'}
+              {one.scenario==='organize' && '已有架构文档，尚未指定总览。点击右上角「AI 提示词」选择入口。'}
+              {one.scenario==='repair' && '配置的总览路径失效。点击右上角「AI 提示词」核对入口。'}
               <br/>总览入口由 <code>openspec/specdesk/config.yaml</code> 中的 <code>architectureOverview</code> 指定。
             </Empty>}
             {one.current.length>0&&<><h3 className="panel-actions">模块文档</h3>{listPaths(one.current)}</>}
