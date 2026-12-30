@@ -4,13 +4,13 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import yaml from 'yaml';
-import { architecturePrompt } from './architecture-prompt.mjs';
+import { defaultGuidance, promptContext, promptTemplates } from './prompts.mjs';
 import { projectSkills, readSkillText, skillAddPrompt, skillFile, skillPlan, scanSkills, writeSkillBundle } from './project-skills.mjs';
-import { architectureWorkspace, settingsDir, skillsDir, text } from './repository.mjs';
+import { architectureWorkspace, configFile, settingsDir, skillsDir, text } from './repository.mjs';
 import { createPublication } from './publication.mjs';
 import { initDisk, projectPlan, projectStatus } from './project-init.mjs';
 import { runOpenSpec } from './openspec.mjs';
-import { discussions, stageEvidence } from './discussions.mjs';
+import { editDiscussion, stageEvidence } from './discussions.mjs';
 import { adrs, adrStatuses, allowed, architectureFiles, changeId, changes, checkDoc, defaultScanRoot, defaults, disk, document, documentIndex, fail, gitStatus, readDoc, run, scanDirectory, scanPath, validDocumentLimit, versions, walk, workspace } from './repository.mjs';
 
 const hash = x => createHash('sha256').update(x).digest('hex');
@@ -21,11 +21,11 @@ const label = (value, field, max = 200) => {
 };
 const meta = (data, content) => `---\n${yaml.stringify(data)}---\n\n${content}`;
 const known = (rows, id) => rows.find(c => c.id === id || c.directory === id) || fail('NOT_FOUND', `未找到 ${id}`);
-export const actions = ['project.init','skill.create','skill.edit','skill.configure','doc.scan.configure','architecture.prompt.configure','change.new','change.archive','adr.new','adr.status','git.commit','git.push','skeleton.create','ai.apply'];
+export const actions = ['project.init','skill.create','skill.edit','skill.configure','doc.scan.configure','prompt.configure','architecture.prompt.configure','change.new','change.archive','adr.new','adr.status','git.commit','git.push','skeleton.create','ai.apply'];
 export const webOperations = [
   'overview','project.init.status','change.list','version','architecture.workspace','doc.index','git.status','git.diff','plugin.list','ai.sessions.list',
   'doc.show','change.evidence','doc.check','project.init','skeleton.create','change.new','change.archive','git.commit','git.push','ai.apply','change.validate','open','ai.summarize-diff',
-  'skill.list','skill.file','skill.scan','skill.addPrompt','skill.edit','skill.configure','architecture.prompt','architecture.prompt.configure','doc.scan.configure'
+  'skill.list','skill.file','skill.scan','skill.addPrompt','skill.edit','skill.configure','prompt.get','prompt.configure','architecture.prompt','architecture.prompt.configure','doc.scan.configure'
 ];
 const slots = ['overview.widget','change.detail.panel','adr.detail.panel','standards.detail.panel','architecture.detail.panel','command.palette.action'];
 export const adapterContract = { protocol: 1, request: ['action','context','instruction'], response: ['files','validation','summary','sessionId'], transports: ['cli','http','mcp'], slots };
@@ -33,10 +33,6 @@ function plugins(w) {
   return { contract: adapterContract, plugins: Object.entries(w.config.plugins || {}).filter(([, p]) => p && ['cli','http','mcp'].includes(p.kind)).map(([id, p]) => ({ id, name: p.name || id, version: p.version || null, kind: p.kind, enabled: p.enabled === true, capabilities: Array.isArray(p.capabilities) ? p.capabilities.filter(v => typeof v === 'string') : [], status: p.enabled === true ? 'configured' : 'disabled' })) };
 }
 function gitDiff(w, args = []) { return run(w.root, 'git', ['diff','--no-ext-diff','--no-textconv', ...args, '--']).stdout; }
-function audit(w, op, result, code = null) {
-  const gitPath = run(w.root, 'git', ['rev-parse','--path-format=absolute','--git-path','specdesk-audit.jsonl']).stdout;
-  fs.appendFileSync(gitPath, `${JSON.stringify({ at: new Date().toISOString(), op, result, code })}\n`, { flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, mode: 0o600 });
-}
 function filePreview(w, p, content, previous = null, resolve = disk) {
   const abs = resolve(w.root, p, { missing: true });
   if (previous === null && fs.lstatSync(abs,{throwIfNoEntry:false})) fail('ALREADY_EXISTS', `${p} 已存在`);
@@ -61,9 +57,8 @@ function scanPlan(w, a) {
       next.directories = directories.filter(dir=>dir!==p);
     }
   } else fail('INVALID_INPUT','未知扫描设置操作');
-  const filename = 'specdesk.config.yml';
-  const file = disk(w.root,filename,{missing:true});
-  const previous = fs.lstatSync(file,{throwIfNoEntry:false}) ? readDoc(w,filename) : null;
+  const file = disk(w.root,configFile,{missing:true});
+  const previous = fs.lstatSync(file,{throwIfNoEntry:false}) ? readDoc(w,configFile) : null;
   const config = yaml.parseDocument(previous ?? '{}');
   if (config.contents == null || config.toJSON() == null) config.contents = config.createNode({});
   if (a.mode === 'limit') config.setIn(['documentScan','limit'],next.limit);
@@ -75,9 +70,10 @@ function scanPlan(w, a) {
   const before = documentIndex(w,{legacy:false}), after = documentIndex({...w,documentScan:next},{legacy:false});
   const oldPaths = new Set(before.paths), newPaths = new Set(after.paths);
   const index = { oldLimit:limit, newLimit:next.limit, added:after.paths.filter(p=>!oldPaths.has(p)), removed:before.paths.filter(p=>!newPaths.has(p)), truncated:after.truncated, partial:before.partial||after.partial };
-  return { index, files:[filePreview(w,filename,config.toString(),previous)], inputs:{before,after} };
+  return { index, files:[filePreview(w,configFile,config.toString(),previous)], inputs:{before,after} };
 }
-function promptSettings(w) {
+function promptSettings(w, scenario) {
+  ensure(typeof scenario === 'string' && Object.hasOwn(promptTemplates, scenario), 'INVALID_INPUT', '请选择有效的提示词类型');
   const filename=`${settingsDir(w)}/prompts.yaml`;
   const file=disk(w.root,filename,{missing:true});
   const stat=fs.lstatSync(file,{throwIfNoEntry:false});
@@ -85,20 +81,28 @@ function promptSettings(w) {
   const previous=stat?text(w.root,filename):null;
   const yamlDoc=yaml.parseDocument(previous??'{}');
   ensure(!yamlDoc.errors.length && (yamlDoc.contents==null || yaml.isMap(yamlDoc.contents)),'INVALID_CONFIG','提示词配置必须是 YAML 对象');
-  const entry=yamlDoc.get('architecture',true);
-  ensure(entry===undefined || (yaml.isScalar(entry) && typeof entry.value==='string' && entry.value.trim() && entry.value.length<=12000),'INVALID_CONFIG','architecture 提示词必须是 12000 字符以内的非空文本');
-  return {filename,previous,yamlDoc,data:{path:filename,version:hash(JSON.stringify([filename,previous])),custom:entry!==undefined,prompt:entry?.value??architecturePrompt}};
+  const {key, text: fallback} = promptTemplates[scenario];
+  const entry = yamlDoc.get(key, true);
+  ensure(entry === undefined || (yaml.isScalar(entry) && typeof entry.value === 'string' && entry.value.trim() && entry.value.length <= 12000),
+    'INVALID_CONFIG', `${key} 提示词必须是 12000 字符以内的非空文本`);
+  const context = promptContext(w, scenario);
+  const prompt = entry?.value ?? defaultGuidance + '\n\n' + fallback;
+  const version = hash(JSON.stringify([filename, previous, scenario, context]));
+  return {filename, previous, yamlDoc, key, data: {
+    path: filename, version, scenario, custom: entry !== undefined, prompt,
+    copyText: context + '\n\n' + prompt,
+  }};
 }
-function promptPlan(w,a){
-  const {filename,previous,yamlDoc,data}=promptSettings(w);
+function promptPlan(w,a,scenario){
+  const {filename,previous,yamlDoc,data,key}=promptSettings(w,scenario);
   ensure(a.baseVersion===data.version,'STALE_PREVIEW','提示词配置已更改，请关闭后重新打开');
   if(a.mode==='reset'){
     ensure(data.custom,'NO_CHANGES','已使用默认提示词');
-    yamlDoc.delete('architecture');
+    yamlDoc.delete(key);
   }else if(a.mode==='save'){
     ensure(typeof a.prompt==='string' && a.prompt.trim() && a.prompt.length<=12000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(a.prompt),'INVALID_INPUT','提示词必须是 12000 字符以内的非空文本');
     if(!yamlDoc.contents) yamlDoc.contents=yamlDoc.createNode({});
-    yamlDoc.set('architecture',a.prompt);
+    yamlDoc.set(key,a.prompt);
   }else fail('INVALID_INPUT','未知提示词设置操作');
   if(yamlDoc.contents) yamlDoc.contents.flow=false;
   const content=yamlDoc.toString();
@@ -110,7 +114,8 @@ function makePlan(w, op, a) {
   switch (op) {
     case 'project.init': return projectPlan(w,a,filePreview);
     case 'skill.create': case 'skill.edit': case 'skill.configure': return skillPlan(w,op,a,filePreview);
-    case 'architecture.prompt.configure': return promptPlan(w,a);
+    case 'architecture.prompt.configure': return promptPlan(w,a,architectureWorkspace(w).scenario);
+    case 'prompt.configure': return promptPlan(w,a,a.scenario);
     case 'doc.scan.configure': return scanPlan(w,a);
     case 'change.new': {
       const id = changeId(a.id), title = label(a.title,'标题'), base = `${w.config.openspecDir}/changes/${id}`;
@@ -219,27 +224,18 @@ function perform(w, op, a, phase, confirmation) {
   const publicPlan = { ...plan, files:plan.files?.map(({path,diff,content,previous})=>({path,diff,content,baseHash:previous===null?null:hash(previous)})), token, inputs:undefined,bundle:undefined };
   if (phase !== 'apply') return publicPlan;
   ensure(typeof confirmation === 'string' && confirmation === token,'STALE_PREVIEW','预览已过期，请重新预览并确认');
-  const isGit = op.startsWith('git.');
-  if (isGit) audit(w,op,'started');
-  try {
-    let output;
-    if (plan.scaffolding) {
-      // Use OpenSpec to create the canonical default-root metadata before our editable templates.
-      if (w.config.openspecDir === 'openspec') runOpenSpec(w.root,['new','change',plan.scaffolding.id,'--json']);
-      output = writeFiles(w,plan.files.map(f=>f.path===`${plan.scaffolding.base}/proposal.md`?{...f,content:f.content.replace(/^---\n/,`---\ncreatedAt: '${new Date().toISOString()}'\n`)}:f));
-    } else if (plan.bundle) output = writeSkillBundle(w,plan);
-    else if (op==='skill.edit'||op==='skill.configure') output = writeFiles(w,plan.files,disk,readSkillText);
-    else if (op==='architecture.prompt.configure') output = writeFiles(w,plan.files,disk,(workspace,p)=>text(workspace.root,p));
-    else if (plan.files) output = writeFiles(w,plan.files,op==='project.init'?initDisk:disk);
-    else {
-      const [command,...args] = plan.command;
-      output = op==='change.archive'?runOpenSpec(w.root,args,{timeout:60000}):run(w.root,command,args,{timeout:60000});
-    }
-    if (isGit) {
-      try { audit(w,op,'succeeded'); } catch (e) { output.auditWarning = e.message; }
-    }
-    return output;
-  } catch (e) { if (isGit) { try { audit(w,op,'failed',e.code || 'INTERNAL'); } catch {} } throw e; }
+  if (plan.scaffolding) {
+    // Use OpenSpec to create the canonical default-root metadata before our editable templates.
+    if (w.config.openspecDir === 'openspec') runOpenSpec(w.root,['new','change',plan.scaffolding.id,'--json']);
+    return writeFiles(w,plan.files.map(f=>f.path===`${plan.scaffolding.base}/proposal.md`?{...f,content:f.content.replace(/^---\n/,`---\ncreatedAt: '${new Date().toISOString()}'\n`)}:f));
+  }
+  if (plan.bundle) return writeSkillBundle(w,plan);
+  if (op==='skill.edit'||op==='skill.configure') return writeFiles(w,plan.files,disk,readSkillText);
+  if (op==='architecture.prompt.configure' || op==='prompt.configure') return writeFiles(w,plan.files,disk,(workspace,p)=>text(workspace.root,p));
+  if (plan.files) return writeFiles(w,plan.files,op==='project.init'?initDisk:disk);
+  const [command, ...args] = plan.command;
+  if (op === 'change.archive') return runOpenSpec(w.root, args, {timeout:60000});
+  return run(w.root, command, args, {timeout:60000});
 }
 function context(w, op, a) {
   const c = a.id ? known(changes(w),a.id) : null;
@@ -272,7 +268,7 @@ export function execute(root, op, a = {}, phase, token) {
   ensure(a && typeof a === 'object' && !Array.isArray(a),'INVALID_INPUT','参数必须是对象');
   const w = workspace(root);
   if(op==='discussion.publish') return createPublication(w,a,phase,token);
-  if(op==='discussion.edit') return discussions(w,{status:()=>null}).edit(a.id,{...a,phase,token});
+  if(op==='discussion.edit') return editDiscussion(w,a.id,{...a,phase,token});
   if (actions.includes(op)) return perform(w,op,a,phase,token);
   switch (op) {
     case 'overview': {
@@ -288,18 +284,34 @@ export function execute(root, op, a = {}, phase, token) {
       const related=candidates.filter(p=>capabilities.some(id=>p===`${w.config.openspecDir}/specs/${id}/spec.md`)||document(w,p).frontmatter.changeId===c.id);
       return {stages:stageEvidence(c),related};
     }
-    case 'project.init.status': return projectStatus(w);
+    case 'project.init.status': {
+      const status = projectStatus(w);
+      try { status.prompt = promptSettings(w,'startup').data.copyText; }
+      catch (error) {
+        if (!error.code) throw error;
+        status.promptError = error.message;
+      }
+      return status;
+    }
     case 'change.validate': return runOpenSpec(w.root,['validate',changeId(a.id),'--strict']);
     case 'version': return versions(w);
     case 'skill.list': return projectSkills(w);
     case 'skill.file': return skillFile(w,a);
     case 'skill.scan': return scanSkills(w,a);
-    case 'skill.addPrompt': return skillAddPrompt(w,a);
+    case 'skill.addPrompt': return skillAddPrompt(w,a,promptSettings(w,'skillAdd').data.copyText);
     case 'adr.list': return adrs(w);
     case 'adr.show': return known(adrs(w),a.id);
     case 'architecture.list': return architectureFiles(w);
     case 'architecture.workspace': return architectureWorkspace(w);
-    case 'architecture.prompt': return promptSettings(w).data;
+    case 'architecture.prompt': return promptSettings(w,architectureWorkspace(w).scenario).data;
+    case 'prompt.get': {
+      const {data} = promptSettings(w,a.scenario);
+      if (a.scenario === 'skillRepair' && a.id !== undefined) {
+        const skill = known(projectSkills(w).skills,a.id);
+        data.copyText += `\n\n待检查入口：${skill.base}/SKILL.md\n已知问题：${skill.diagnostic || '请核对现有内容'}`;
+      }
+      return data;
+    }
     case 'doc.list': return documentIndex(w,{legacy:false}).paths;
     case 'doc.index': return documentIndex(w);
     case 'doc.show': return document(w,a.path);

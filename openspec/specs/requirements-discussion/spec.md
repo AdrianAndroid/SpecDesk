@@ -6,7 +6,7 @@
 ## Requirements
 
 ### Requirement: 受控定稿
-系统 SHALL 绑定已审阅草稿、验证用户的明确授权，并通过 OpenSpec 生成新变更，不得由 Pi 直接写入或触发开发。
+系统 SHALL 绑定已审阅草稿、验证用户的明确授权，并通过 OpenSpec 生成新变更，不得由外部助手直接写入或触发开发。
 
 #### Scenario: 定稿后不自动开工
 - **WHEN** 用户明确确认当前审阅版本

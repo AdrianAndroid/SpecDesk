@@ -140,7 +140,7 @@ export function scanSkills(w,{directory}){
   visit(source,0);
   return {directory:source,candidates,partial};
 }
-export function skillAddPrompt(w,{directory,paths}){
+export function skillAddPrompt(w,{directory,paths},instructions){
   if(!Array.isArray(paths)||!paths.length||paths.length>128||paths.some(p=>typeof p!=='string')||new Set(paths).size!==paths.length)fail('INVALID_INPUT','请至少勾选一个扫描结果中的 Skill');
   const scan=scanSkills(w,{directory}), byPath=new Map(scan.candidates.map(c=>[c.path,c]));
   const selected=paths.map(p=>{
@@ -150,24 +150,14 @@ export function skillAddPrompt(w,{directory,paths}){
     return item;
   });
   const counts=selected.reduce((m,item)=>{if(item.id)m.set(item.id,(m.get(item.id)||0)+1);return m;},new Map());
-  const targetBase=skillsDir(w), config=settings(w).filename;
+  const targetBase=skillsDir(w);
   const rows=selected.flatMap((item,i)=>{
     const source=item.path==='.'?scan.directory:path.join(scan.directory,item.path);
     const duplicate=item.id&&counts.get(item.id)>1;
     const target=!item.id?'待确认（没有合法 ID）':item.conflict?`待确认（建议 ID ${item.id} 已存在，不要覆盖或自行改名）`:duplicate?`待确认（建议 ID ${item.id} 与其他所选包重复，不要覆盖或自行改名）`:`${targetBase}/${item.id}`;
     return [`${i+1}. ${item.title}（${item.path}）`,`   - 来源：${source}`,`   - 建议 ID：${item.id||'待确认'}`,`   - 目标：${target}`,...(item.diagnostic?[`   - 扫描提示：${item.diagnostic}`]:[])];
   });
-  const prompt=[
-    '请把下面勾选的本机 Skill 包添加为当前 SpecDesk 仓库的项目 Skill。','',
-    `仓库根目录：${w.root}`,`项目 Skill 目录：${targetBase}/（仓库相对路径）`,`扫描来源：${scan.directory}`,'',
-    '选中项：',...rows,'',
-    '要求：',
-    '1. 只处理上面选中的包，先检查包内文件，再复制到目标目录；保留包内相对路径和原文件内容，不修改、移动或删除来源，不影响未选中的包。',
-    '2. 跳过 .DS_Store、._*、.git、.gitignore、.myflicker 等系统或本机隐藏项，并在结果中说明跳过了什么；其他隐藏项如果属于 Skill 内容，先向我说明。不要跟随或复制符号链接，不执行包内脚本。',
-    '3. 目标目录已存在、ID 冲突或重名时，不要覆盖、合并或自行改名，先向我确认；SKILL.md 缺失、文件头异常或内容无法读取时先报告，不要凭空补写。',
-    `4. 新 Skill 保持未启用，不要修改 ${config}；不安装到客户端，不提交或推送。复制前确认目标仓库共享范围允许保存这些内容。`,
-    '5. 完成后列出实际写入路径、跳过项和仍存在的问题；我会回到 SpecDesk 点击「刷新」查看。'
-  ].join('\n');
+  const prompt = [instructions, '', `仓库根目录：${w.root}`, `扫描来源：${scan.directory}`, '选中项：', ...rows].join('\n');
   return {prompt,selected:selected.map(item=>item.path)};
 }
 function bundle(w,a){

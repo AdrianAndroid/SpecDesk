@@ -9,9 +9,9 @@ documentScan:
   directories: []
   limit: 1000
 plugins:
-  agent-harness:
-    name: Agent Harness
+  example-adapter:
+    name: 示例适配器
     enabled: false
     kind: cli
-    command: harness
+    command: example-adapter
     capabilities: [ai.context.build, ai.propose, ai.review, ai.apply_diff, ai.session.open]

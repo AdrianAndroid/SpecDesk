@@ -1,11 +1,5 @@
 {
   "name": "specdesk-architecture",
   "version": "1.0.0",
-  "ks-meta": {
-    "displayName": "架构维护",
-    "platform": [
-      "MyFlicker-Work模式",
-      "MyFlicker-Code模式"
-    ]
-  }
+  "displayName": "架构维护"
 }

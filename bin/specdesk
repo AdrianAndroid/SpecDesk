@@ -12,15 +12,15 @@ program.name('specdesk').description('本地仓库治理工作台（不使用独
   .option('--repo <dir>','仓库目录',process.cwd()).option('--json','输出 v1 JSON（op 始终输出 JSON）')
   .enablePositionalOptions().helpCommand(false).exitOverride().configureOutput({writeErr:()=>{}});
 
-async function confirmInit() {
+async function confirmInit(question) {
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try {
     return await new Promise(resolve=>{
-      rl.once('close',()=>resolve(false));
-      rl.once('SIGINT',()=>resolve(false));
+      rl.once('close',()=>resolve(null));
+      rl.once('SIGINT',()=>resolve(null));
       // EOF can emit a final unterminated line just before closing.
       rl.once('line',answer=>queueMicrotask(()=>resolve(/^(y|yes)$/i.test(answer.trim()))));
-      rl.setPrompt('确认初始化？[y/N] ');
+      rl.setPrompt(question + '？[y/N] ');
       rl.prompt();
     });
   } finally {
@@ -28,28 +28,55 @@ async function confirmInit() {
   }
 }
 
+async function selectInitOptions(root, opts, args) {
+  const status = execute(root, 'project.init.status');
+  if (!opts.rules && !opts.skipRules && ['missing', 'append'].includes(status.rules)) {
+    const rules = await confirmInit('在根目录创建或追加 AGENTS.md 协作规则');
+    if (rules === null) return false;
+    args.skipRules = !rules;
+  }
+  if (!opts.tools && status.toolReady && status.paths.openspecDir === 'openspec') {
+    args.tools = [];
+    for (const tool of status.tools) {
+      if (status.toolStatus[tool] === 'present') continue;
+      const install = await confirmInit('安装' + status.toolTargets[tool]);
+      if (install === null) return false;
+      if (install) args.tools.push(tool);
+    }
+  }
+  return true;
+}
+
 program.command('init').description('初始化或补齐 OpenSpec、治理目录和协作规则（终端内可确认）')
-  .option('--tools <list>','选装 Claude Code / Codex：claude,codex')
+  .option('--tools <list>','按目录选装指令：agents（共享 .agents/skills/）、claude（.claude/）')
+  .option('--rules','选装根目录 AGENTS.md 协作规则')
   .option('--skip-rules','不修改已有 AGENTS.md，也不创建缺失的规则文件')
   .option('--dry-run','只显示预览，不询问确认')
   .option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token')
   .option('--json','输出 v1 JSON').action(async opts=>{
     const {repo:root,json}=program.opts();
     const asJson=json||opts.json;
-    const args={tools:opts.tools?.split(',').map(x=>x.trim()),skipRules:opts.skipRules||false};
+    const args={tools:opts.tools?.split(',').map(x=>x.trim()),skipRules:!opts.rules || !!opts.skipRules};
     const op='project.init';
     const report=data=>console.log(JSON.stringify(asJson?success(data):data,null,2));
     if(opts.yes && opts.dryRun) fail('INVALID_INPUT','--yes 与 --dry-run 不能同时使用');
     if(opts.yes && !opts.confirm) fail('INVALID_INPUT','请先用 --json 预览，再以 --yes --confirm <token> 确认');
     if(opts.yes) return report(execute(root,op,args,'apply',opts.confirm));
-    const preview=execute(root,op,args);
+    let preview=execute(root,op,args);
     if(asJson) return report(preview);
     const pending=preview.files.length>0;
     const interactive=pending && process.stdin.isTTY && process.stdout.isTTY && !opts.dryRun && opts.confirm===undefined;
+    if (interactive) {
+      if (!await selectInitOptions(root, opts, args)) {
+        console.log('\n已取消初始化，未写入文件。');
+        return;
+      }
+      if (!args.skipRules || args.tools?.length) preview = execute(root, op, args);
+    }
     const hint=!pending?'无需初始化；没有待写入的文件。':interactive?'以上是预览，尚未写入文件。':'仅预览，未写入文件。脚本可用 --json 获取令牌，再以 --yes --confirm <token> 执行。';
     console.log(['预览：项目初始化',`影响：${JSON.stringify(preview.scope)}`,...preview.files.map(f=>f.diff),hint].join('\n'));
     if(!interactive) return;
-    if(!await confirmInit()) {
+    if(!await confirmInit('确认初始化')) {
       console.log('\n已取消初始化，未写入文件。');
       return;
     }

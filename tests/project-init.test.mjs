@@ -29,13 +29,23 @@ test('新项目接入只写预览文件，OpenSpec 归档后保留治理快照',
   assert.equal(fs.existsSync(abs('AGENTS.md')),false);
   assert.deepEqual(apply({},p.token).written,p.files.map(f=>f.path));
   assert.equal(read('docs/guide.md'),'# Existing docs');
-  assert.match(read('AGENTS.md'),/openspec\/specdesk\/architecture/);
+  assert.ok(p.files.some(file => file.path === 'openspec/specdesk/config.yaml'));
+  assert.equal(fs.existsSync(abs('specdesk.config.yml')), false);
+  assert.ok(p.files.every(file => file.path.startsWith('openspec/')));
+  assert.equal(fs.existsSync(abs('AGENTS.md')), false);
+  assert.equal(fs.existsSync(abs('.git/specdesk-audit.jsonl')), false);
   assert.equal(fs.existsSync(abs('.claude')),false);
   assert.equal(fs.existsSync(abs('.agents')),false);
   assert.deepEqual(op('architecture.list'),[]);
   assert.deepEqual(op('adr.list'),[]);
   const status=op('project.init.status');
-  assert.equal(status.rules,'installed');assert.equal(status.governanceReady,true);assert.equal(status.openSpecReady,true);
+  const target = 'openspec/specdesk/architecture/overview.md';
+  assert.ok(read('openspec/specdesk/config.yaml').includes('architectureOverview: ' + target));
+  assert.equal(fs.existsSync(abs(target)), false);
+  assert.equal(op('architecture.prompt').scenario, 'create');
+  assert.ok(op('architecture.prompt').copyText.includes(target));
+  assert.ok(status.prompt.includes('openspec/specdesk/settings/skills.yaml'));
+  assert.equal(status.rules,'missing');assert.equal(status.governanceReady,true);assert.equal(status.openSpecReady,true);
   assert.deepEqual(preview().files,[]);
   const snapshot='openspec/specdesk/architecture/0.1.0.md';
   write(snapshot,'# Baseline');
@@ -48,6 +58,22 @@ test('新项目接入只写预览文件，OpenSpec 归档后保留治理快照',
   assert.deepEqual(op('architecture.list'),[snapshot]);
 });
 
+test('先保存启动提示词再接入项目，保护其他未登记内容',t=>{
+  const {op,apply,read} = fixture(t);
+  const initial = op('prompt.get',{scenario:'startup'});
+  const args = {scenario:'startup',mode:'save',baseVersion:initial.version,prompt:'请列出计划'};
+  op('prompt.configure',args,'apply',op('prompt.configure',args).token);
+  const saved = read(initial.path);
+  assert.equal(op('project.init.status').layout,'default');
+  apply();
+  assert.equal(read(initial.path),saved);
+  assert.match(op('project.init.status').prompt,/请列出计划/);
+  const other = fixture(t);
+  other.write(initial.path,saved);
+  other.write('openspec/specdesk/settings/other.yaml','{}');
+  assert.equal(other.op('project.init.status').layout,'occupied');
+});
+
 test('已有规则、旧路径、跨仓库和过期确认',t=>{
   const {write,preview,apply,read,abs}=fixture(t), other=fixture(t);
   const old='# Team policy\r\n- Put architecture at docs/architecture/.\r\n';
@@ -57,17 +83,19 @@ test('已有规则、旧路径、跨仓库和过期确认',t=>{
   assert.throws(()=>other.apply({},p.token),{code:'STALE_PREVIEW'});
   write('AGENTS.md',old+'Updated\r\n');
   assert.throws(()=>apply({},p.token),{code:'STALE_PREVIEW'});
-  assert.equal(fs.existsSync(abs('specdesk.config.yml')),false);
-  apply();assert.ok(read('AGENTS.md').startsWith(old+'Updated\r\n'));
+  assert.equal(fs.existsSync(abs('openspec/specdesk/config.yaml')),false);
+  apply();
+  assert.equal(read('AGENTS.md'), old+'Updated\r\n');
+  assert.equal(fs.existsSync(abs('docs/adr')), false);
   assert.equal(read('docs/architecture/old.md'),'# Old');
-  assert.equal(fs.existsSync(abs('openspec/specdesk')),false);
+  assert.deepEqual(fs.readdirSync(abs('openspec/specdesk')), ['config.yaml']);
 });
 
 test('自定义配置不改写，冲突段不覆盖，选装只新增目标工具文件',t=>{
   const {write,preview,apply,read,abs,op}=fixture(t);
   const config='docsDir: governance\narchitectureDir: governance/architecture\nadrDir: governance/adr\nstandardsDir: governance/standards\n';
   const malformed='# Rules\n<!-- specdesk:governance:start -->\n';
-  write('specdesk.config.yml',config);write('AGENTS.md',malformed);
+  write('openspec/specdesk/config.yaml',config);write('AGENTS.md',malformed);
   write('.claude/commands/opsx/propose.md','# User authored');
   assert.equal(op('project.init.status').rules,'review');
   const args={tools:['claude']};
@@ -79,11 +107,16 @@ test('自定义配置不改写，冲突段不覆盖，选装只新增目标工�
   assert.match(guide,/specdesk op --list/);
   assert.doesNotMatch(guide,/specdesk change /);
   apply(args,plan.token);
-  assert.equal(read('specdesk.config.yml'),config);assert.equal(read('AGENTS.md'),malformed);
+  assert.equal(read('openspec/specdesk/config.yaml'),config);assert.equal(read('AGENTS.md'),malformed);
   assert.equal(read('.claude/commands/opsx/propose.md'),'# User authored');
   assert.equal(fs.existsSync(abs('.agents')),false);
-  assert.deepEqual(op('project.init.status').toolStatus,{claude:'present',codex:'missing'});
+  assert.equal(fs.existsSync(abs('governance')),false);
+  assert.deepEqual(op('project.init.status').toolStatus,{agents:'missing',claude:'present',codex:'missing'});
   assert.deepEqual(preview(args).files,[]);
+  const shared = preview({tools:['agents']});
+  assert.ok(shared.files.every(file => file.path.startsWith('.agents/skills/')));
+  assert.equal(shared.files.find(file => file.path.endsWith('/.openspec-target')).content.trim(), 'agents');
+  assert.throws(() => preview({tools:['agents','codex']}), {code:'INVALID_INPUT'});
   const codex=preview({tools:['codex']});
   assert.ok(codex.files.some(f=>f.path==='.agents/skills/.openspec-target'));
   assert.ok(codex.files.every(f=>f.path.startsWith('.agents/')));
@@ -111,6 +144,10 @@ test('CLI 可在 PATH 不含全局 OpenSpec 的环境预览与确认',t=>{
   call('init','--skip-rules','--yes','--confirm',p.token);
   assert.equal(fs.existsSync(abs('AGENTS.md')),false);
   assert.equal(execute(root,'project.init.status').openSpecReady,true);
+  const rules = call('init', '--rules');
+  assert.deepEqual(rules.files.map(file => file.path), ['AGENTS.md']);
+  call('init', '--rules', '--yes', '--confirm', rules.token);
+  assert.equal(execute(root,'project.init.status').rules, 'installed');
 });
 
 const prompt='确认初始化？[y/N]';
@@ -119,11 +156,20 @@ function terminalInit(t,root,...args){
   const {spawn}=createRequire(import.meta.url)('node-pty');
   const tty=spawn(process.execPath,[cli,'--repo',root,'init',...args],{cols:120,rows:24,cwd:root,env:process.env});
   let output='', done=false, notify;
-  tty.onData(data=>{output+=data;if(output.includes(prompt))notify?.();});
+  const choices = ['AGENTS.md 协作规则', '共享 Skill（.agents/skills/）', '专用命令和 Skill（.claude/）'];
+  const answers = [];
+  tty.onData(data => {
+    output += data;
+    if (choices.length && output.includes(choices[0] + '？[y/N]')) {
+      choices.shift();
+      tty.write((answers.shift() ?? '') + '\r');
+    }
+    if (output.includes(prompt)) notify?.();
+  });
   const exited=new Promise(resolve=>tty.onExit(({exitCode,signal})=>{done=true;notify?.();resolve({exitCode,signal});}));
   t.after(()=>{if(!done)tty.kill();});
   return {
-    output:()=>output, exited,
+    output:()=>output, exited, answers,
     async answer(input,beforeAnswer){
       await new Promise(resolve=>{notify=resolve;if(done||output.includes(prompt))resolve();});
       assert.ok(output.includes(prompt),output);
@@ -142,10 +188,24 @@ test('交互初始化先展示预览，确认后写入；再次运行无需确�
   assert.equal(result.exitCode,0,first.output());
   assert.match(first.output(),/初始化完成/);
   assert.equal(fs.existsSync(abs('openspec/config.yaml')),true);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['.git', 'openspec']);
   const second=terminalInit(t,root);
   assert.equal((await second.exited).exitCode,0,second.output());
   assert.match(second.output(),/没有待写入的文件/);
   assert.equal(second.output().includes(prompt),false);
+});
+
+test('交互选装规则和共享 Skill，跳过专用指令', {skip:!ptySupported,timeout:15000}, async t => {
+  const {root,abs} = fixture(t);
+  const terminal = terminalInit(t,root);
+  terminal.answers.push('y', 'yes', 'n');
+  const result = await terminal.answer('y\r', () => {
+    assert.deepEqual(fs.readdirSync(root), ['.git']);
+  });
+  assert.equal(result.exitCode, 0, terminal.output());
+  assert.ok(fs.existsSync(abs('AGENTS.md')));
+  assert.ok(fs.existsSync(abs('.agents/skills/.openspec-target')));
+  assert.equal(fs.existsSync(abs('.claude')), false);
 });
 
 test('init 补齐缺失治理目录，不修改已存在的文档',t=>{

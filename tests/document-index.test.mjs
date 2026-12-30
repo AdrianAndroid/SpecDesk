@@ -28,7 +28,7 @@ function fixture(t) {
 
 test('索引从配置的 OpenSpec 根扫描，去重排除且不自动迁移旧目录',t=>{
   const {root,write,call,apply}=fixture(t);
-  write('specdesk.config.yml','# project settings\nopenspecDir: specs/open # keep\nadrDir: extra/adr\nstandardsDir: extra/rules\narchitectureDir: specs/open/architecture\n');
+  write('openspec/specdesk/config.yaml','# project settings\nopenspecDir: specs/open # keep\nadrDir: extra/adr\nstandardsDir: extra/rules\narchitectureDir: specs/open/architecture\n');
   for(const p of ['README.md','AGENTS.md','specs/open/specs/public/spec.md','specs/open/guide.md','specs/open/changes/draft.md','specs/open/changes/archive/draft.md','specs/open/architecture/snapshot.md','extra/rules/rules.md','extra/adr/a.md','extra/tutorial/readme.md','extra/.private/a.md','extra/dist/d.md','extra/node_modules/x.md','docs/legacy.md']) write(p);
   fs.symlinkSync('../docs',path.join(root,'extra','alias'));
   const index=call('doc.index');
@@ -45,7 +45,7 @@ test('索引从配置的 OpenSpec 根扫描，去重排除且不自动迁移旧�
   assert.equal(call('doc.show',{path:'extra/adr/a.md'}).kind,'markdown');
   assert.deepEqual(apply({mode:'add',path:'docs'}).added,['docs/legacy.md']);
   assert.equal(call('doc.index').legacyDirectory,null);
-  assert.match(fs.readFileSync(path.join(root,'specdesk.config.yml'),'utf8'),/# project settings\nopenspecDir: specs\/open # keep/);
+  assert.match(fs.readFileSync(path.join(root,'openspec/specdesk/config.yaml'),'utf8'),/# project settings\nopenspecDir: specs\/open # keep/);
 });
 
 test('仅发现多一篇才截断；固定入口不占配额；修改使用稳定的全局顺序',t=>{
@@ -77,9 +77,11 @@ test('拒绝非法目录和上限，预览不写，配置或索引变化使预�
   for(const limit of [0,-1,1.5,'12',Number.MAX_SAFE_INTEGER+1]) assert.throws(()=>call(configure,{mode:'limit',limit}),{code:'INVALID_INPUT'});
   assert.throws(()=>call(configure,{mode:'remove',path:'openspec'}),{code:'INVALID_INPUT'});
   const add={mode:'add',path:'extra'};
+  write('specdesk.config.yml', 'invalid: [');
   const first=call(configure,add);
-  assert.equal(fs.existsSync(path.join(root,'specdesk.config.yml')),false);
-  write('specdesk.config.yml','# external edit\n');
+  assert.equal(first.files[0].path, 'openspec/specdesk/config.yaml');
+  assert.equal(fs.existsSync(path.join(root,'openspec/specdesk/config.yaml')),false);
+  write('openspec/specdesk/config.yaml','# external edit\n');
   assert.throws(()=>call(configure,add,'apply',first.token),{code:'STALE_PREVIEW'});
   const second=call(configure,add);
   write('extra/b.md');
@@ -117,7 +119,7 @@ test('HTTP 共用预览确认，并约束额外目录正文、原文和图片',a
   assert.deepEqual(plan.index.added,['manual/guide.md']);
   write('manual/another.md');
   assert.equal((await op(configure,args,'apply',plan.token)).status,409);
-  assert.equal(fs.existsSync(path.join(root,'specdesk.config.yml')),false);
+  assert.equal(fs.existsSync(path.join(root,'openspec/specdesk/config.yaml')),false);
   assert.equal((await op(configure,args,'apply',(await preview()).token)).status,200);
   for(const route of ['/api/docs/render','/api/files/raw']) {
     assert.equal((await read(route,'manual/guide.md')).status,200);

@@ -41,17 +41,55 @@ test('项目 Skill 直接读仓库，启停仅改配置，编辑拒绝过期正�
   apply('skill.configure',{id,enabled:false});assert.equal(fs.readFileSync(abs('AGENTS.md'),'utf8'),'# fixed guide');
 });
 
+test('通用提示词可单独定制，项目设置不保存来源路径和诊断', t => {
+  const {tmp,abs,write,op,apply} = fixture(t);
+  const directory = path.join(tmp,'source');
+  write(path.join(directory,'SKILL.md'),source('example'));
+  write(abs(base + '/skills/broken/SKILL.md'), '# Missing frontmatter');
+  const get = scenario => op('prompt.get',{scenario});
+  for (const scenario of ['startup','skillCreate','skillRepair','skillAdd','create','organize','repair','maintain']) {
+    const {copyText,custom} = get(scenario);
+    assert.equal(custom,false);
+    assert.match(copyText,/无法读取仓库/);
+    assert.match(copyText,/无法写入/);
+    assert.ok(!copyText.includes(tmp));
+  }
+  assert.throws(()=>get('__proto__'),{code:'INVALID_INPUT'});
+  const save = scenario => ({scenario,mode:'save',baseVersion:get(scenario).version,prompt:'项目约定 ' + scenario});
+  const startup = save('startup');
+  const preview = op('prompt.configure',startup);
+  assert.equal(fs.existsSync(abs(get('startup').path)),false);
+  apply('prompt.configure',save('skillAdd'));
+  assert.throws(()=>apply('prompt.configure',startup,preview.token),{code:'STALE_PREVIEW'});
+  apply('prompt.configure',save('startup'));
+  assert.match(op('project.init.status').prompt,/项目约定 startup/);
+  const added = op('skill.addPrompt',{directory,paths:['.']});
+  assert.ok(added.prompt.includes(directory));
+  assert.match(added.prompt,/项目约定 skillAdd/);
+  apply('prompt.configure',save('skillRepair'));
+  const repair = op('prompt.get',{scenario:'skillRepair',id:'broken'});
+  assert.match(repair.copyText,/项目约定 skillRepair/);
+  assert.ok(repair.copyText.includes('broken/SKILL.md'));
+  const stored = fs.readFileSync(abs(repair.path),'utf8');
+  assert.ok(!stored.includes(directory) && !stored.includes('broken/SKILL.md'));
+  apply('prompt.configure',{scenario:'skillRepair',baseVersion:repair.version,mode:'reset'});
+  assert.equal(get('skillRepair').custom,false);
+  assert.equal(get('startup').custom,true);
+  assert.equal(get('skillAdd').custom,true);
+});
+
 test('勾选候选生成添加提示词，只读且说明隐藏项、目标和冲突',t=>{
   const {tmp,abs,write,op,apply}=fixture(t), directory=path.join(tmp,'source');
   write(path.join(directory,'SKILL.md'),source('copied'));
   write(path.join(directory,'spec','rule.md'),'# Rule');
   write(path.join(directory,'.DS_Store'),Buffer.from([0,1]));
-  write(path.join(directory,'.myflicker','config.local.json'),'{}');
+  write(path.join(directory,'.local-tool','config.local.json'),'{}');
   const args={directory,paths:['.']}, result=op('skill.addPrompt',args);
   assert.ok(result.prompt.includes(directory));
   assert.ok(result.prompt.includes(`${base}/skills/copied`));
   assert.ok(result.prompt.includes(`${base}/settings/skills.yaml`));
-  assert.match(result.prompt,/\.DS_Store/);assert.match(result.prompt,/\.myflicker/);
+  assert.match(result.prompt,/\.DS_Store/);assert.match(result.prompt,/本机工具配置/);
+  assert.ok(!result.prompt.includes('.local-tool'));
   assert.match(result.prompt,/不要覆盖/);assert.match(result.prompt,/刷新/);
   assert.equal(fs.existsSync(abs(`${base}/skills/copied`)),false);
   assert.equal(fs.existsSync(abs(config)),false);
@@ -97,6 +135,6 @@ test('终端仅预览 Skill 操作，初始化不创建旧目录或安装预置�
   const result=spawnSync(process.execPath,['bin/specdesk','--repo',root,'ui','--skill-plan'],{input:JSON.stringify(request),encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).data.token,op(request.op,request.args).token);
   const plan=op('project.init');assert.ok(!plan.files.some(f=>f.path.includes('/standards/')||f.path.endsWith('/SKILL.md')));
-  apply('project.init',{});assert.match(fs.readFileSync(abs('AGENTS.md'),'utf8'),/settings\/skills.yaml/);
+  apply('project.init',{skipRules:false});assert.match(fs.readFileSync(abs('AGENTS.md'),'utf8'),/settings\/skills.yaml/);
   assert.equal(op('skill.list').skills.length,0);
 });

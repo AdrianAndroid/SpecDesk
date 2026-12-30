@@ -13,6 +13,7 @@ export const success = data => ({ schemaVersion: 1, data });
 export function failure(e) {
   return { schemaVersion: 1, error: { code: e instanceof DeskError ? e.code : 'INTERNAL', message: e instanceof DeskError ? e.message : 'SpecDesk 操作失败', ...(e.details ? { details: e.details } : {}) } };
 }
+export const configFile = 'openspec/specdesk/config.yaml';
 export const defaults = { openspecDir: 'openspec', adrDir: 'docs/adr', architectureDir: 'docs/architecture', docsDir: 'docs' };
 export function run(cwd, command, args, { strict = true, timeout = 20000, env = {} } = {}) {
   const r = spawnSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...env, OPENSPEC_TELEMETRY: '0', GIT_TERMINAL_PROMPT: '0' } });
@@ -49,8 +50,7 @@ export function workspace(directory) {
   let cwd;
   try { cwd = fs.realpathSync(directory); } catch { fail('NOT_FOUND', '仓库目录不存在'); }
   const root = run(cwd, 'git', ['rev-parse', '--show-toplevel'], { strict: false }).stdout || cwd;
-  const filename = 'specdesk.config.yml';
-  const custom = fs.existsSync(path.join(root, filename)) ? configYaml(text(root, filename)) : {};
+  const custom = fs.existsSync(path.join(root, configFile)) ? configYaml(text(root, configFile)) : {};
   if (custom != null && (typeof custom !== 'object' || Array.isArray(custom))) fail('INVALID_CONFIG', '配置必须是 YAML 对象');
   const config = { ...defaults, plugins: {}, ...custom };
   for (const key of Object.keys(defaults)) relative(config[key]);
@@ -181,7 +181,7 @@ function inScanScope(w,p) {
 export function allowed(w, p, { asset = false } = {}) {
   relative(p);
   const inDocs = Object.keys(defaults).some(k => inside(p, w.config[k])) || inScanScope(w,p);
-  if (asset ? !(inDocs && assetTypes[path.extname(p).toLowerCase()]) : !(['AGENTS.md', 'README.md', 'specdesk.config.yml'].includes(p) || (inDocs && /\.md$/i.test(p)))) fail('INVALID_PATH', '路径不在允许的仓库文档范围内');
+  if (asset ? !(inDocs && assetTypes[path.extname(p).toLowerCase()]) : !(['AGENTS.md', 'README.md', configFile].includes(p) || (inDocs && /\.md$/i.test(p)))) fail('INVALID_PATH', '路径不在允许的仓库文档范围内');
   return p;
 }
 export function readDoc(w, p) {
@@ -323,7 +323,15 @@ export function architectureWorkspace(w) {
   const current=records.filter(r=>!r.historical).map(r=>r.path);
   const configured=w.config.architectureOverview;
   const overview=current.includes(configured)?configured:null;
-  return {overview,overviewStatus:overview?'ready':configured==null?'unset':'invalid',current:current.filter(p=>p!==overview),history:records.filter(r=>r.historical).map(r=>r.path)};
+  const target = `${w.config.architectureDir}/overview.md`;
+  const first = !current.length && !records.some(record => record.path === target)
+    && (configured == null || configured === target);
+  let scenario = 'maintain';
+  if (!overview) {
+    if (first) scenario = 'create';
+    else scenario = configured == null ? 'organize' : 'repair';
+  }
+  return {scenario,overview,overviewStatus:overview?'ready':configured==null?'unset':'invalid',current:current.filter(p=>p!==overview),history:records.filter(r=>r.historical).map(r=>r.path)};
 }
 export const adrStatuses = ['proposed', 'accepted', 'superseded', 'deprecated'];
 export function adrs(w) {

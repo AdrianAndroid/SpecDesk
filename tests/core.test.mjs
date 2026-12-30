@@ -122,7 +122,7 @@ test('OpenSpec CLI 新建、严格校验和归档',t=>{
 
 test('旧 lint 配置被忽略、插件声明和 AI 本地 diff 审批',t=>{
   const {root,put,op}=fixture(t);
-  put('specdesk.config.yml','lint:\n  - name: demo\n    command: [node, --version]\nplugins:\n  agent-harness:\n    enabled: false\n    kind: cli\n    capabilities: [ai.review]\n');
+  put('openspec/specdesk/config.yaml','lint:\n  - name: demo\n    command: [node, --version]\nplugins:\n  agent-harness:\n    enabled: false\n    kind: cli\n    capabilities: [ai.review]\n');
   assert.deepEqual(op('plugin.list').plugins[0].capabilities,['ai.review']);
   assert.equal(Object.hasOwn(op('skill.list'),'lint'),false);
   assert.throws(()=>op('standards.validate',{name:'demo'}),{code:'INVALID_INPUT'});
@@ -141,13 +141,19 @@ test('Git 预览、提交及对本地裸仓库的受控 push',t=>{
   run(root,'git',['remote','add','origin',remote]);
   put('README.md','# First');run(root,'git',['add','README.md']);
   const initial={message:'test: initial commit'}, plan=op('git.commit',initial);assert.match(plan.diff,/First/);
-  op('git.commit',initial,'apply',plan.token);run(root,'git',['push','-u','origin','main']);
+  const auditPath = path.join(root, '.git', 'specdesk-audit.jsonl');
+  put('README.md', '# Updated');
+  run(root, 'git', ['add', 'README.md']);
+  assert.throws(() => op('git.commit', initial, 'apply', plan.token), {code:'STALE_PREVIEW'});
+  op('git.commit', initial, 'apply', op('git.commit', initial).token);
+  assert.equal(fs.existsSync(auditPath), false);
+  fs.writeFileSync(auditPath, 'previous log');
+  run(root,'git',['push','-u','origin','main']);
   put('README.md','# Second');run(root,'git',['add','README.md']);
   const next={message:'test: next commit'};op('git.commit',next,'apply',op('git.commit',next).token);
   const push=op('git.push');assert.equal(push.ahead,1);
   op('git.push',{},'apply',push.token);assert.equal(op('git.status').ahead,0);
-  const audit=fs.readFileSync(path.join(root,'.git/specdesk-audit.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
-  assert.equal(audit.at(-1).op,'git.push');assert.equal(audit.at(-1).result,'succeeded');
+  assert.equal(fs.readFileSync(auditPath, 'utf8'), 'previous log');
 });
 
 test('CLI v1 快照和错误码',t=>{

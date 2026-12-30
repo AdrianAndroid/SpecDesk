@@ -1,11 +1,5 @@
 {
   "name": "specdesk-requirements",
   "version": "1.0.0",
-  "ks-meta": {
-    "displayName": "需求维护",
-    "platform": [
-      "MyFlicker-Work模式",
-      "MyFlicker-Code模式"
-    ]
-  }
+  "displayName": "需求维护"
 }

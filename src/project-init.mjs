@@ -3,12 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import yaml from 'yaml';
 import { createHash } from 'node:crypto';
-import { defaults, fail, run } from './repository.mjs';
+import { configFile, defaults, fail, run } from './repository.mjs';
 import { openspecBin, openspecVersion, runOpenSpec } from './openspec.mjs';
 
-const configFile='specdesk.config.yml', agents='AGENTS.md';
+const agents='AGENTS.md';
 const begin='<!-- specdesk:governance:start -->', end='<!-- specdesk:governance:end -->';
-export const initTools=['claude','codex'];
+const toolTargets = {
+  agents: '共享 Skill（.agents/skills/）',
+  claude: '专用命令和 Skill（.claude/）',
+};
+export const initTools = Object.keys(toolTargets);
 const governance=['architectureDir','adrDir'];
 const bundledPaths=['config.yaml','changes/archive/.gitkeep','specs/.gitkeep'];
 const optionalPath=/^(?:\.claude\/commands\/opsx\/[a-z-]+\.md|\.(?:claude|agents)\/skills\/openspec-[a-z-]+\/SKILL\.md|\.agents\/skills\/\.openspec-target)$/;
@@ -45,17 +49,28 @@ function state(w,p) {
   const bytes=fs.readFileSync(file), source=bytes.toString('utf8');
   return {kind:'file',source,hash:digest(bytes),lossless:bytes.equals(Buffer.from(source)),links:stat.nlink};
 }
+function containsOnlyPrompts(w, directory) {
+  const settings = directory + '/settings';
+  return state(w,settings).kind === 'directory'
+    && state(w,settings + '/prompts.yaml').kind === 'file'
+    && fs.readdirSync(initDisk(w.root,directory)).length === 1
+    && fs.readdirSync(initDisk(w.root,settings)).length === 1;
+}
 function layout(w) {
   const existing=state(w,configFile);
   if(existing.kind!=='missing'&&existing.kind!=='file') fail('INVALID_PATH','SpecDesk 配置路径被占用');
   if(existing.kind==='file') return {config:w.config,layout:'configured'};
   if(governance.some(key=>state(w,defaults[key]).kind!=='missing'))return {config:w.config,layout:'legacy'};
   const docsDir='openspec/specdesk';
-  if(state(w,docsDir).kind!=='missing')return {config:w.config,layout:'occupied'};
+  const kind = state(w,docsDir).kind;
+  if (kind !== 'missing' && !(kind === 'directory' && containsOnlyPrompts(w,docsDir))) {
+    return {config:w.config,layout:'occupied'};
+  }
   return {config:{...w.config,docsDir,architectureDir:`${docsDir}/architecture`,adrDir:`${docsDir}/adr`},layout:'default'};
 }
 function ruleBlock(config,nl) {
-  return [begin,'## SpecDesk 项目治理','','- 重要变更先写 OpenSpec 提案、设计、规范与任务，再实现。',
+  return [begin,'## SpecDesk 项目治理','','- 若无法读取必要文件，先说明所需材料。若无法写入，提供可应用的补丁或完整文件内容，并注明尚未执行的步骤。',
+    '- 重要变更先写 OpenSpec 提案、设计、规范与任务，再实现。',
     `- 需求变更写到 \`${config.openspecDir}/changes/\`，正式需求写到 \`${config.openspecDir}/specs/\`。`,
     `- 处理需求、规范、架构或开发任务前，若存在，查看 \`${config.openspecDir}/specdesk/settings/skills.yaml\`；只按仓库相对路径读取已启用且适用的 \`${config.openspecDir}/specdesk/skills/<skill-id>/SKILL.md\`，不按名称加载全局同名版本。`,
     `- 架构：\`${config.architectureDir}/\`；架构决策记录：\`${config.adrDir}/\`。`,
@@ -82,8 +97,8 @@ export function projectStatus(w) {
   return {root:w.root,git,layout:mode,paths:Object.fromEntries(Object.keys(defaults).map(k=>[k,config[k]])),
     openSpecReady:state(w,`${base}/config.yaml`).kind==='file'&&['specs','changes','changes/archive'].every(d=>state(w,`${base}/${d}`).kind==='directory'),
     toolReady,openSpecVersion:openspecVersion(),governanceReady:governance.every(key=>state(w,config[key]).kind==='directory'),
-    rules:ruleState(state(w,agents),config),tools:initTools,toolStatus:Object.fromEntries(initTools.map(tool=>[tool,toolStatus(w,tool)])),
-    prompt:'请在当前项目的 Git 根目录工作。先读取 AGENTS.md，遵守其中的项目规则，再处理任务。'};
+    rules:ruleState(state(w,agents),config),tools:initTools,toolTargets,toolStatus:Object.fromEntries([...initTools,'codex'].map(tool=>[tool,toolStatus(w,tool)])),
+  };
 }
 function generated(tools) {
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'specdesk-init-'));
@@ -96,7 +111,7 @@ function generated(tools) {
       // Keep the optional official workflows usable without a global OpenSpec binary.
       const source=fs.readFileSync(initDisk(temp,p),'utf8');
       const workflow=optionalPath.test(p)&&p.endsWith('.md');
-      const guide='\n\n**SpecDesk 项目规则：** 开始前先读取仓库根目录的 `AGENTS.md`（若存在）。创建变更用 `specdesk openspec new change <变更 ID>`，严格校验用 `specdesk openspec validate <变更 ID> --strict`。需要不开界面执行工作台操作时，用 `specdesk op --list` 查看操作，写入先预览并凭 token 确认。归档前须完成所有任务并经用户确认，可在 SpecDesk 工作台归档。历史架构快照只追加、不覆盖。\n';
+      const guide='\n\n**SpecDesk 项目规则：** 遵循项目协作约定，按需阅读仓库根目录的 `AGENTS.md`（若存在）。无法执行命令时提供操作步骤并说明未执行的部分。创建变更用 `specdesk openspec new change <变更 ID>`，严格校验用 `specdesk openspec validate <变更 ID> --strict`。需要不开界面执行工作台操作时，用 `specdesk op --list` 查看操作，写入先预览并凭 token 确认。归档前须完成所有任务并经用户确认，可在 SpecDesk 工作台归档。历史架构快照只追加、不覆盖。\n';
       result.set(p,workflow?source.replace(/\bopenspec (?=(?:archive|context|instructions|list|new|schemas|show|status|update|validate)\b)/g,'specdesk openspec ')+guide:source);
     }
     if(bundledPaths.some(p=>!result.has(`openspec/${p}`)))fail('COMMAND_FAILED','OpenSpec 未生成预期项目文件');
@@ -106,22 +121,32 @@ function generated(tools) {
 export function projectPlan(w,args,previewFile) {
   const status=projectStatus(w), {paths:config}=status;
   if(!status.git)fail('INVALID_INPUT','请先在目标目录初始化 Git 仓库');
-  if(status.layout==='occupied')fail('ALREADY_EXISTS','openspec/specdesk 已存在且未登记；请先在 specdesk.config.yml 明确治理路径');
-  const {tools:requested=[],skipRules=false}=args;
-  if(!Array.isArray(requested)||requested.some(t=>!initTools.includes(t))||typeof skipRules!=='boolean')fail('INVALID_INPUT','无效的初始化选项');
-  const tools=initTools.filter(t=>requested.includes(t)), files=[], notes=[], seen={}, dirs=[];
+  if(status.layout==='occupied')fail('ALREADY_EXISTS',`openspec/specdesk 已存在且未登记；请先在 ${configFile} 明确治理路径`);
+  const {tools:requested=[],skipRules=true}=args;
+  const supported = [...initTools, 'codex'];
+  if(!Array.isArray(requested)||requested.some(t=>!supported.includes(t))||typeof skipRules!=='boolean')fail('INVALID_INPUT','无效的初始化选项');
+  if (requested.includes('agents') && requested.includes('codex')) {
+    fail('INVALID_INPUT', 'agents 和 codex 共用 .agents/skills/，请只选择一个目标');
+  }
+  const tools=supported.filter(t=>requested.includes(t)), files=[], notes=[], seen={}, dirs=[];
   const inspect=p=>{const item=state(w,p);seen[p]=item.hash||item.kind;return item;};
   function add(p,source,{optional=false}={}){
     const item=inspect(p);
     if(item.kind==='missing')files.push(previewFile(w,p,source,null,initDisk));
-    else if(optional && item.source!==source)notes.push(`保留已存在的 AI 指令：${p}`);
+    else if(optional && item.source!==source)notes.push(`保留已存在的工具指令：${p}`);
     else if(item.kind!=='file')fail('INVALID_PATH',`目标不是普通文件：${p}`);
   }
   inspect(configFile);
-  if(status.layout==='default'||status.layout==='legacy')add(configFile,yaml.stringify(config));
+  if (status.layout === 'default') {
+    add(configFile, yaml.stringify({...config, architectureOverview: `${config.architectureDir}/overview.md`}));
+  } else if (status.layout === 'legacy') add(configFile, yaml.stringify(config));
   if(status.layout==='legacy') notes.push('检测到旧治理目录，继续沿用原路径，不迁移。');
   for(const key of governance){
     const p=config[key], item=inspect(p);
+    if (item.kind === 'missing' && !p.startsWith('openspec/')) {
+      notes.push(`跳过 openspec/ 外的治理目录：${p}`);
+      continue;
+    }
     if(item.kind==='missing'){dirs.push(p);add(`${p}/.gitkeep`,'');}
     else if(item.kind!=='directory')fail('INVALID_PATH',`治理目录被占用：${p}`);
   }

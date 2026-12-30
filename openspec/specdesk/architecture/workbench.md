@@ -29,7 +29,7 @@ flowchart LR
 
 ## 架构文档与项目设置
 
-- `specdesk.config.yml` 的 `architectureOverview` 指定当前总览。其余当前文档按需查阅，历史快照和里程碑独立展示，默认折叠；不因展示分类移动文件。已有 ADR 仍可通过原有链接读取。
-- 架构维护提示词默认使用内置文本。用户预览并确认后，自定义内容才保存到 `<openspecDir>/specdesk/settings/prompts.yaml`。配置发生外部变更时拒绝过期确认；恢复默认只清除架构提示词设置，保留其他键。查看和复制不会调用模型或执行命令。
+- `openspec/specdesk/config.yaml` 的 `architectureOverview` 指定当前总览。其余当前文档按需查阅，历史快照和里程碑独立展示，默认折叠；不因展示分类移动文件。已有 ADR 仍可通过原有链接读取。
+- 共享 core 根据当前文档和显式入口选择首次分析、整理、修复或日常维护提示词。项目启动、Skill 新建、修复和添加也使用这套模板机制。CLI 与 Web 共用模板，使用时附加项目路径、诊断或所选来源。用户预览并确认后，自定义内容才保存到 `<openspecDir>/specdesk/settings/prompts.yaml`。配置发生外部变更时拒绝过期确认；恢复默认只清除当前场景的提示词设置，保留其他键。查看和复制不会调用模型或执行命令。
 
 阅读 [本地服务 ADR](../adr/0001-local-loopback.md) 或 [开发规范](../skills/specdesk-dev-standard/SKILL.md)。

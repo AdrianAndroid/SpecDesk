@@ -1,7 +1,7 @@
 # requirement-tmux-terminal Specification
 
 ## Purpose
-提供可独立调节的工作区侧栏，并让用户在未归档需求的右栏手动打开本机终端，在阅读文档的同时运行 CLI 和接回原有 tmux 会话。
+提供可独立调节的工作区侧栏，让用户从任一工作台页面展开底部终端，在仓库根目录使用本机 Shell 运行命令。
 
 ## Requirements
 

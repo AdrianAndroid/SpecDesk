@@ -1,11 +1,5 @@
 {
   "name": "specdesk-standards",
   "version": "1.0.0",
-  "ks-meta": {
-    "displayName": "规范维护",
-    "platform": [
-      "MyFlicker-Work模式",
-      "MyFlicker-Code模式"
-    ]
-  }
+  "displayName": "规范维护"
 }

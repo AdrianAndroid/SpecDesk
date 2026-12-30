@@ -1,6 +1,7 @@
 import React, {useEffect,useRef,useState} from 'react';
 import MarkdownIt from 'markdown-it';
 import './project-skills.css';
+import {PromptEditor} from './PromptEditor.jsx';
 
 const labels={enabled:'已启用',disabled:'未启用',repair:'待修正',broken:'引用异常'};
 const markdown=new MarkdownIt({html:false});
@@ -73,7 +74,18 @@ export function ProjectSkills({api,refresh}){
     catch{setForm(f=>f?.kind==='scan'?{...f,error:'无法访问剪贴板，请手动选中文字复制。'}:f);}
   }
   const prompt=kind==='createPrompt'||kind==='repairPrompt';
-  const template=kind==='createPrompt'?`请根据我随后提供的开发经验，先判断应补充已有项目 Skill，还是在 ${data?.base}/ 新建一个。先展示拟改仓库相对路径和正文，等我确认后再写。新包使用标准 SKILL.md（含 name、description），检查包内相对链接。不要改 ${data?.configPath}，新建保持未启用，不提交或推送。\n\n要沉淀的经验：`:`请检查项目副本 ${skill?.base}/SKILL.md。已知问题：${skill?.diagnostic||'请核对过时内容、文件头和包内相对链接。'} 先给出最小修复及拟改文件，等我确认后再写。入口缺失时先核对 Git 历史或我提供的来源，不凭空补写。不要改原包或 ${data?.configPath}，不提交或推送。`;
+  const [template,setTemplate] = useState('');
+  useEffect(() => {
+    if (!prompt) return;
+    let live = true;
+    const scenario = kind === 'createPrompt' ? 'skillCreate' : 'skillRepair';
+    setTemplate('');
+    api('prompt.get', {scenario, id:fields.id}).then(
+      result => { if (live) setTemplate(result.copyText); },
+      error => { if (live) setForm(current => current && {...current,error:error.message}); }
+    );
+    return () => { live = false; };
+  }, [api, prompt, kind, fields?.id]);
   async function copyPrompt(){
     try{await navigator.clipboard.writeText(template);setCopied(true);}
     catch{setForm(f=>({...f,error:'无法访问剪贴板，请手动选中文字复制。'}));}
@@ -107,11 +119,11 @@ export function ProjectSkills({api,refresh}){
   const current=shown?.file===file?shown:null;
   return <>
     <section className="panel project-skills">
-      <header><h2>项目 Skill <small>{data?.skills.length}</small></h2><div className="actions"><button onClick={()=>open('scan',{directory:''})}>扫描并添加</button><button className="primary" disabled={!data} onClick={()=>open('createPrompt')}>新建提示词</button></div></header>
+      <header><h2>项目 Skill <small>{data?.skills.length}</small></h2><div className="actions"><PromptEditor api={api} initial="skillCreate"/><button onClick={()=>open('scan',{directory:''})}>扫描并添加</button><button className="primary" disabled={!data} onClick={()=>open('createPrompt')}>新建提示词</button></div></header>
       {notice&&<p className="skill-notice" role="status">{notice}</p>}
       {error&&<div className="alert" role="alert">{error}</div>}
       {!data&&!error&&<p className="empty" role="status">正在读取项目 Skill…</p>}
-      {data?.skills.length===0&&<p className="empty">还没有项目 Skill。可扫描并生成添加提示词，也可复制提示词交给 AI 新建。</p>}
+      {data?.skills.length===0&&<p className="empty">还没有项目 Skill。可扫描并生成添加提示词，也可使用新建提示词创建项目规则。</p>}
       <div className="rows">{data?.skills.map(row=><div className="skill-row" key={row.id}>
         <strong title={titleOf(row)}>{titleOf(row)}</strong>
         <span className={`badge ${row.status==='enabled'?'complete':''}`}>{labels[row.status]}</span>
@@ -128,7 +140,7 @@ export function ProjectSkills({api,refresh}){
             {skill?.files.length>1&&<label>包内文件<select value={file} onChange={e=>setFile(e.target.value)}>{skill.files.map(name=><option key={name}>{name}</option>)}</select></label>}
             {fileError?<p className="alert" role="alert">{fileError}</p>:!current?<p className="muted" role="status">正在读取文件…</p>:current.content===null?<p className="muted">只读附件 · {current.size} 字节</p>:current.editable&&!(file===entry&&skill?.status==='repair')?<article className="markdown skill-prose" onClick={navigateLink} dangerouslySetInnerHTML={{__html:markdown.render(file===entry?current.content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/,''):current.content)}}/>:<pre className="skill-code">{current.content}</pre>}
           </>:disabling?<>
-            <p>禁用后，AI 不再按项目配置读取它。文件仍保留，可以预览和编辑。</p>
+            <p>禁用后，项目配置会将这条规则标记为停用。文件仍保留，可以预览和编辑。</p>
             {pending&&!plan&&<p className="muted" role="status">正在读取配置差异…</p>}
             {plan&&<details className="skill-fold"><summary>查看配置差异</summary>{plan.files?.map(f=><pre key={f.path} className="skill-code">{f.diff}</pre>)}</details>}
           </>:plan?<>
@@ -143,7 +155,7 @@ export function ProjectSkills({api,refresh}){
               </label>)}</div>:<p className="muted">这个目录中没有找到含 SKILL.md 的 Skill。</p>}
               <div className="skill-prompt" aria-live="polite">
                 {promptPending?<p className="muted" role="status">正在生成添加提示词…</p>:fields.promptError?<p className="alert" role="alert">{fields.promptError}</p>:fields.prompt?<>
-                  <p className="skill-hint">复制后交给 AI 添加到项目。完成后回到本页点击「刷新」查看；新增 Skill 默认未启用。</p>
+                  <p className="skill-hint">将提示词交给所用的 Agent，核对目标后确认添加。完成后回到本页点击「刷新」查看；新增 Skill 默认未启用。</p>
                   <pre className="skill-code skill-prompt-text" tabIndex="0">{fields.prompt}</pre>
                 </>:<p className="skill-hint">勾选要添加的 Skill，这里会生成可复制的提示词。</p>}
               </div>
@@ -159,7 +171,7 @@ export function ProjectSkills({api,refresh}){
           </>}
         </div>
         <footer className="skill-dialog-foot">
-          {prompt?<><button type="button" onClick={()=>fields.back?read(fields.id,file):setForm(null)}>{fields.back?'返回正文':'关闭'}</button><button type="button" className="primary" onClick={copyPrompt}>{copied?'已复制':'复制提示词'}</button></>:reading?<><button type="button" onClick={()=>{setCopied(false);setForm({kind:'repairPrompt',fields:{id:fields.id,back:true}});}}>修复提示词</button><button type="button" onClick={()=>setForm(null)}>关闭</button><button type="button" className="primary" disabled={!current?.editable} onClick={()=>setForm({kind:'edit',fields:{id:fields.id,file,version:current.version,content:current.content}})}>编辑 Markdown</button></>:kind==='scan'?<>
+          {prompt?<><button type="button" onClick={()=>fields.back?read(fields.id,file):setForm(null)}>{fields.back?'返回正文':'关闭'}</button><button type="button" className="primary" disabled={!template} onClick={copyPrompt}>{copied?'已复制':'复制提示词'}</button></>:reading?<><button type="button" onClick={()=>{setCopied(false);setForm({kind:'repairPrompt',fields:{id:fields.id,back:true}});}}>修复提示词</button><button type="button" onClick={()=>setForm(null)}>关闭</button><button type="button" className="primary" disabled={!current?.editable} onClick={()=>setForm({kind:'edit',fields:{id:fields.id,file,version:current.version,content:current.content}})}>编辑 Markdown</button></>:kind==='scan'?<>
             <button type="button" onClick={()=>{promptSeq.current++;setPromptPending(false);setForm(null);}}>关闭</button>
             {!fields.scan?<button className="primary" disabled={pending}>{pending?'扫描中…':'扫描'}</button>:<>
               <button type="button" disabled={pending} onClick={scan}>{pending?'扫描中…':'重新扫描'}</button>
