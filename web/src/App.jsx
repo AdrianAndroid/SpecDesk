@@ -90,7 +90,6 @@ const schemas={
   'change.archive':['归档 OpenSpec 变更',[['id','变更 ID','']]],
   'git.commit':['提交暂存内容',[['message','提交信息','feat: ...']]],
   'git.push':['推送到 upstream',[]],
-  'standards.validate':['运行 lint',[['name','命令名称','']]],
   'project.init':['初始化 SpecDesk',[]],
   'skeleton.create':['创建目录骨架',[['kind','目录类型','']]],
   'ai.apply':['导入并审批离线草稿',[['draft','草稿 JSON','json']]],
@@ -192,7 +191,7 @@ function App(){
         {issue&&<div role="alert" className="alert">{issue.code}: {issue.message}{issue.details&&<pre>{JSON.stringify(issue.details,null,2)}</pre>}<button onClick={()=>setIssue(null)}>关闭</button></div>}
         {notice&&<div role="status" className="notice">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
         {busy&&<p className="muted" role="status">正在读取仓库…</p>}
-        {!changeKey&&<div className="page-title"><div><div className="eyebrow">REPOSITORY GOVERNANCE</div><h1>{doc?.title||navigation.find(i=>i[0]===section)[2]}</h1><p>{doc?.path||({overview:'从仓库文件查看需求、规范、架构和交付状态。',changes:'OpenSpec 变更、任务进度与能力版本。',standards:'管理项目 Skill 与显式执行的 Lint 校验。',architecture:'查看当前架构与重要历史版本。',docs:'浏览仓库 Markdown、结构图和资源。',git:'检查工作区与暂存区，再确认提交或推送。',plugins:'查看适配器契约与供应商无关的离线草稿。'})[section]}</p></div><div className="actions">{section==='architecture'&&<ArchitecturePrompt api={api}/>}<button onClick={()=>{setValidation(null);setRefresh(v=>v+1);}}>↻ 刷新</button></div></div>}
+        {!changeKey&&<div className="page-title"><div><div className="eyebrow">REPOSITORY GOVERNANCE</div><h1>{doc?.title||navigation.find(i=>i[0]===section)[2]}</h1><p>{doc?.path||({overview:'从仓库文件查看需求、规范、架构和交付状态。',changes:'OpenSpec 变更、任务进度与能力版本。',standards:'管理项目 Skill。',architecture:'查看当前架构与重要历史版本。',docs:'浏览仓库 Markdown、结构图和资源。',git:'检查工作区与暂存区，再确认提交或推送。',plugins:'查看适配器契约与供应商无关的离线草稿。'})[section]}</p></div><div className="actions">{section==='architecture'&&<ArchitecturePrompt api={api}/>}<button onClick={()=>{setValidation(null);setRefresh(v=>v+1);}}>↻ 刷新</button></div></div>}
         {!changeKey&&doc&&<Panel title="文档正文" action={<div className="actions"><button onClick={()=>perform('doc.check',{path:doc.path})}>检查链接</button><a className="button" href={rawURL(doc.path)} target="_blank" rel="noopener noreferrer">原文 ↗</a><button onClick={()=>{setDoc(null);setTarget({path:null});history.replaceState(null,'',location.pathname);}}>关闭文档</button></div>}><Document doc={doc} theme={theme} open={openDoc}/></Panel>}
         {!busy&&section==='overview'&&one&&<>
           <div className="metrics">{[['正式版本',one.versions.projectVersion||'未发布','changes'],['进行中变更',one.activeChanges.length,'changes'],['项目 Skill',one.skillCount??'—','standards'],['工作区改动',one.git.files.length,'git']].map(([n,v,k])=><button key={n} onClick={()=>setPage(k)}><small>{n}</small><strong>{v}</strong><span>查看详情 ↗</span></button>)}</div>
@@ -231,7 +230,7 @@ function App(){
           <Panel title="版本时间线" action={<select aria-label="筛选时间线" value={filter} onChange={e=>setFilter(e.target.value)}>{['all','active','archived','major','minor','patch',...two.capabilities.map(c=>`cap:${c.capability}`)].map(k=><option key={k} value={k}>{k==='all'?'全部':statusName[k]||k.replace('cap:','')}</option>)}</select>}><Rows>{[...two.pending.map(c=>({...c,state:'active'})),...two.timeline.map(c=>({...c,state:'archived'}))].filter(c=>filter==='all'||[c.state,c.bump,`cap:${c.capability}`].includes(filter)).map((c,i)=><Row key={i} title={`${c.capability} · ${c.version}`} sub={[c.changeId,c.archivedAt,c.commit,c.summary].filter(Boolean).join(' · ')} end={<Status value={c.bump||c.state}/>}/>)}</Rows></Panel>
                   </>}
         </>}
-        {section==='standards'&&<ProjectSkills api={api} refresh={refresh} runLint={name=>launch('standards.validate',{name})}/>}
+        {section==='standards'&&<ProjectSkills api={api} refresh={refresh}/>}
         {!busy&&section==='architecture'&&one&&<>
           <Panel title="当前架构">
             {one.overview?<Rows>{[<Row key={one.overview} title="架构总览" sub={one.overview} onClick={()=>openDoc(one.overview)}/>]}</Rows>:<Empty>{one.overviewStatus==='invalid'?'配置的架构总览不存在或不是当前架构文档。':'尚未指定架构总览。'} 可在 <code>specdesk.config.yml</code> 中设置 <code>architectureOverview</code>。</Empty>}

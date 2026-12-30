@@ -52,7 +52,7 @@ export function workspace(directory) {
   const filename = 'specdesk.config.yml';
   const custom = fs.existsSync(path.join(root, filename)) ? configYaml(text(root, filename)) : {};
   if (custom != null && (typeof custom !== 'object' || Array.isArray(custom))) fail('INVALID_CONFIG', '配置必须是 YAML 对象');
-  const config = { ...defaults, lint: [], plugins: {}, ...custom };
+  const config = { ...defaults, plugins: {}, ...custom };
   for (const key of Object.keys(defaults)) relative(config[key]);
   const scan = Object.hasOwn(config,'documentScan') ? config.documentScan : {};
   if (!scan || typeof scan !== 'object' || Array.isArray(scan)) fail('INVALID_CONFIG','documentScan 必须是 YAML 对象');
@@ -167,7 +167,6 @@ export function splitDocument(raw) {
   return { content: raw.slice(m[0].length), frontmatter: parsed || {} };
 }
 export const assetTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
-const lintFiles = ['.eslintrc', '.eslintrc.json', '.eslintrc.yml', '.eslintrc.js', '.swiftlint.yml', '.ruff.toml', 'eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', 'pyproject.toml', 'ruff.toml', 'standards.lock.json'];
 function inScanScope(w,p) {
   if (p.split('/').some(reservedScanName)) return false;
   const roots = [defaultScanRoot(w),...(w.documentScan?.directories||[])];
@@ -180,22 +179,13 @@ function inScanScope(w,p) {
   return roots.some(dir=>inside(p,dir) && scanDirectory(w,dir,excluded)==='available');
 }
 export function allowed(w, p, { asset = false } = {}) {
-  const explicitlyListed = lintFiles.includes(p);
-  // Lint configuration dotfiles are explicitly allowlisted at the root only.
-  if (!explicitlyListed) relative(p);
-  const inDocs = Object.keys(defaults).some(k => inside(p, w.config[k])) || (!explicitlyListed && inScanScope(w,p));
-  if (asset ? !(inDocs && assetTypes[path.extname(p).toLowerCase()]) : !(explicitlyListed || ['AGENTS.md', 'README.md', 'specdesk.config.yml'].includes(p) || (inDocs && /\.md$/i.test(p)))) fail('INVALID_PATH', '路径不在允许的仓库文档范围内');
+  relative(p);
+  const inDocs = Object.keys(defaults).some(k => inside(p, w.config[k])) || inScanScope(w,p);
+  if (asset ? !(inDocs && assetTypes[path.extname(p).toLowerCase()]) : !(['AGENTS.md', 'README.md', 'specdesk.config.yml'].includes(p) || (inDocs && /\.md$/i.test(p)))) fail('INVALID_PATH', '路径不在允许的仓库文档范围内');
   return p;
 }
 export function readDoc(w, p) {
   allowed(w, p);
-  if (lintFiles.includes(p) && p.startsWith('.')) {
-    const abs = path.join(w.root, p);
-    const s = fs.lstatSync(abs, { throwIfNoEntry: false });
-    if (!s) fail('NOT_FOUND', `未找到 ${p}`);
-    if (!s.isFile() || s.size > 2 * 1024 * 1024) fail('INVALID_PATH', '无效的 lint 配置文件');
-    return fs.readFileSync(abs, 'utf8');
-  }
   return text(w.root, p);
 }
 function reference(doc, href) {
@@ -342,10 +332,6 @@ export function adrs(w) {
     const status = String(m.status || doc.content.match(/^status:\s*(\w+)/im)?.[1] || '').toLowerCase();
     return { id: path.basename(p, '.md'), title: doc.title, status: adrStatuses.includes(status) ? status : null, date: m.date || null, path: p, metadata: m };
   }).sort((a, b) => newestRecord(recordDay(a.date), recordDay(b.date)) || a.path.localeCompare(b.path));
-}
-export function standardFiles(w) {
-  const rootFiles = ['AGENTS.md', ...lintFiles].filter(p => fs.lstatSync(path.join(w.root, p), { throwIfNoEntry: false })?.isFile());
-  return { files:rootFiles, lint: (Array.isArray(w.config.lint) ? w.config.lint : []).map(l => ({ name: l.name, command: l.command, status: 'not-run' })) };
 }
 export function gitStatus(w) {
   const porcelain = run(w.root, 'git', ['status', '--porcelain=v1', '-z', '--branch']);

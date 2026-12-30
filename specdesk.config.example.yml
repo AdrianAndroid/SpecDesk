@@ -8,9 +8,6 @@ docsDir: docs
 documentScan:
   directories: []
   limit: 1000
-lint:
-  - name: eslint
-    command: [eslint, '.', '--format', json]
 plugins:
   agent-harness:
     name: Agent Harness

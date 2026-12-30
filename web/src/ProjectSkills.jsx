@@ -8,7 +8,7 @@ markdown.renderer.rules.image=(tokens,i)=>markdown.utils.escapeHtml(tokens[i].co
 const titleOf=skill=>skill?.meta?.title||skill?.id;
 const entry='SKILL.md';
 
-export function ProjectSkills({api,refresh,runLint}){
+export function ProjectSkills({api,refresh}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[revision,reload]=useState(0);
   const [form,setForm]=useState(null),[pending,setPending]=useState(false);
   const [file,setFile]=useState(entry),[shown,setShown]=useState(null),[fileError,setFileError]=useState('');
@@ -118,9 +118,6 @@ export function ProjectSkills({api,refresh,runLint}){
         <div className="actions"><button disabled={!row.files.length} onClick={()=>open('read',{id:row.id})}>预览</button>{['repair','broken'].includes(row.status)&&<button onClick={()=>open('repairPrompt',{id:row.id})}>修复提示词</button>}<button disabled={!row.config?.enabled&&row.status!=='disabled'} onClick={()=>configure(row)}>{row.config?.enabled?'禁用':'启用'}</button></div>
       </div>)}</div>
     </section>
-    {data&&<details className="panel skill-lint"><summary>Lint 校验 <span>{data.lint.length?`· ${data.lint.length} 条命令`:'· 未配置'}</span></summary>
-      {data.lint.length?<div className="rows">{data.lint.map(row=><div className="row" key={row.name}><div><strong>{row.name}</strong><small>{Array.isArray(row.command)?row.command.join(' '):row.command}</small></div><button onClick={()=>runLint(row.name)}>预览命令</button></div>)}</div>:<p>可在项目配置中添加 Lint 命令。</p>}
-    </details>}
     <dialog aria-labelledby="skill-dialog-title" className={`project-skills-dialog ${reader||kind==='scan'?'skill-dialog-wide':kind==='configure'?'skill-dialog-small':''}`} ref={dialog} onCancel={e=>{e.preventDefault();if(!pending)setForm(null);}}>
       {form&&<form onSubmit={submit}>
         <header className="skill-dialog-head"><div><h2 id="skill-dialog-title">{title}</h2>{reading&&skill&&<span className={`badge ${skill.status==='enabled'?'complete':''}`}>{labels[skill.status]}</span>}</div><button type="button" disabled={pending} aria-label="关闭弹窗" onClick={()=>setForm(null)}>×</button></header>

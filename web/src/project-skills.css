@@ -7,10 +7,6 @@
 .skill-row strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .skill-row .actions{flex-wrap:nowrap;gap:5px}
 .skill-notice{margin:0;padding:6px 14px;color:var(--good);font-size:12px}
-.skill-lint{margin-top:10px;font-size:13px}
-.skill-lint>summary{padding:9px 14px;cursor:pointer;font-weight:600}
-.skill-lint>summary span,.skill-lint>p{color:var(--muted);font-weight:400}
-.skill-lint>p{padding:0 14px 10px}
 .project-skills-dialog{width:min(480px,calc(100% - 24px));max-width:none;max-height:85dvh;margin:auto;padding:0;overflow:hidden;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow)}
 .project-skills-dialog.skill-dialog-small{width:min(420px,calc(100% - 24px))}
 .project-skills-dialog.skill-dialog-wide{width:min(780px,calc(100% - 24px))}

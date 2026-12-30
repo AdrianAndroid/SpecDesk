@@ -85,7 +85,7 @@ specdesk init --yes --confirm "$token"
 
 ## 仓库约定
 
-本仓库的治理文档位于 `openspec/specdesk/{adr,architecture,skills}`，路径见 `specdesk.config.yml`；未配置的旧项目仍可读取原有 `docs/{adr,architecture}`。正式规范与变更仍在 `openspec/{specs,changes}`。其他仓库可参考 [配置示例](specdesk.config.example.yml) 自定义路径、lint 和插件声明。lint 的 `command` 建议写 argv 数组，预览不会执行。Markdown 原始 HTML 和外部图片不会加载；本地位图限定到已配置文档目录。
+本仓库的治理文档位于 `openspec/specdesk/{adr,architecture,skills}`，路径见 `specdesk.config.yml`；未配置的旧项目仍可读取原有 `docs/{adr,architecture}`。正式规范与变更仍在 `openspec/{specs,changes}`。其他仓库可参考 [配置示例](specdesk.config.example.yml) 自定义路径和插件声明。Markdown 原始 HTML 和外部图片不会加载；本地位图限定到已配置文档目录。
 
 版本不是 npm 包版本。在 change 的 `proposal.md` 前置元数据声明 `versions: { capability-name: { version: 1.2.0, bump: minor } }`；只有已归档版本和 spec 文件显式声明的版本进入正式版本。未归档仅显示 pending。项目版本取各能力正式版本的最大值，不生成版本号。关联字段可在前置元数据声明，例如 `branch`、`commit`、`adrs`、`architecture`。
 

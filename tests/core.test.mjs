@@ -120,12 +120,12 @@ test('OpenSpec CLI 新建、严格校验和归档',t=>{
   assert.equal(fs.existsSync(path.join(root,'openspec/specs/demo/spec.md')),true);
 });
 
-test('插件声明、lint 预览、AI 本地 diff 审批',t=>{
+test('旧 lint 配置被忽略、插件声明和 AI 本地 diff 审批',t=>{
   const {root,put,op}=fixture(t);
   put('specdesk.config.yml','lint:\n  - name: demo\n    command: [node, --version]\nplugins:\n  agent-harness:\n    enabled: false\n    kind: cli\n    capabilities: [ai.review]\n');
   assert.deepEqual(op('plugin.list').plugins[0].capabilities,['ai.review']);
-  const lint=op('standards.validate',{name:'demo'});assert.equal(lint.exitCode,undefined);
-  assert.equal(op('standards.validate',{name:'demo'},'apply',lint.token).passed,true);
+  assert.equal(Object.hasOwn(op('skill.list'),'lint'),false);
+  assert.throws(()=>op('standards.validate',{name:'demo'}),{code:'INVALID_INPUT'});
   const before='# Before\n';put('docs/a.md',before);
   const bad={files:[{path:'docs/a.md',baseHash:sha(before),content:'# After\n\n[bad](404.md)'}]};
   assert.throws(()=>op('ai.apply',bad),{code:'VALIDATION_FAILED'});

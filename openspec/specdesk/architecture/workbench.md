@@ -7,6 +7,7 @@ SpecDesk 是本地 Git 仓库的治理工作台。仓库文件与 Git 历史是�
 ```mermaid
 flowchart LR
   Init["specdesk init"] --> Core["共享 SpecDesk Core"]
+  Op["specdesk op"] --> Core
   UI["specdesk ui"] --> HTTP["回环 HTTP 服务"]
   Web["浏览器工作台"] --> HTTP --> Core
   Core --> Repo["Git 仓库：需求、规范、架构和项目设置"]
@@ -14,7 +15,7 @@ flowchart LR
   Native --> Repo
 ```
 
-`init` 和 Web 的治理操作共用 Core；`specdesk openspec` 则将原生参数交给随附 CLI，按 OpenSpec 自己的交互和确认规则运行。
+`init`、`op` 和 Web 的治理操作共用 Core。`op` 直接调用当前 Web 对应的 Core 操作，默认输出 JSON；写操作先预览，再凭 `--confirm <token>` 执行，不依赖 Web 服务。`specdesk openspec` 则将原生参数交给随附 CLI，按 OpenSpec 自己的交互和确认规则运行。
 
 ## 交互入口
 
@@ -22,6 +23,7 @@ flowchart LR
 | --- | --- |
 | `specdesk init` | 首次接入或补齐治理结构，预览后确认，不覆盖现有文档。 |
 | `specdesk ui` | 启动仅监听回环地址的 Web 服务；默认不因空闲退出。 |
+| `specdesk op` | 调用当前 Web 同源的 Core 操作，始终输出 v1 JSON；写操作先预览并返回 token，再凭 `--confirm` 执行，不需要启动 Web。 |
 | `specdesk openspec` | 透传原生 OpenSpec 命令、参数、输出和退出状态。 |
 | Web 工作台 | 从仓库读取文档和状态；受控写入通过本地 HTTP 进行预览和确认。 |
 

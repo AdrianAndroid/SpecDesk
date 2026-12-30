@@ -11,7 +11,7 @@ import { createPublication } from './publication.mjs';
 import { initDisk, projectPlan, projectStatus } from './project-init.mjs';
 import { runOpenSpec } from './openspec.mjs';
 import { discussions, stageEvidence } from './discussions.mjs';
-import { adrs, adrStatuses, allowed, architectureFiles, changeId, changes, checkDoc, defaultScanRoot, defaults, disk, document, documentIndex, fail, gitStatus, readDoc, run, scanDirectory, scanPath, standardFiles, validDocumentLimit, versions, walk, workspace } from './repository.mjs';
+import { adrs, adrStatuses, allowed, architectureFiles, changeId, changes, checkDoc, defaultScanRoot, defaults, disk, document, documentIndex, fail, gitStatus, readDoc, run, scanDirectory, scanPath, validDocumentLimit, versions, walk, workspace } from './repository.mjs';
 
 const hash = x => createHash('sha256').update(x).digest('hex');
 const ensure = (test, code, message) => { if (!test) fail(code, message); };
@@ -21,15 +21,14 @@ const label = (value, field, max = 200) => {
 };
 const meta = (data, content) => `---\n${yaml.stringify(data)}---\n\n${content}`;
 const known = (rows, id) => rows.find(c => c.id === id || c.directory === id) || fail('NOT_FOUND', `未找到 ${id}`);
-export const actions = ['project.init','skill.create','skill.edit','skill.configure','doc.scan.configure','architecture.prompt.configure','change.new','change.archive','adr.new','adr.status','git.commit','git.push','standards.validate','skeleton.create','ai.apply'];
+export const actions = ['project.init','skill.create','skill.edit','skill.configure','doc.scan.configure','architecture.prompt.configure','change.new','change.archive','adr.new','adr.status','git.commit','git.push','skeleton.create','ai.apply'];
 export const webOperations = [
   'overview','project.init.status','change.list','version','architecture.workspace','doc.index','git.status','git.diff','plugin.list','ai.sessions.list',
-  'doc.show','change.evidence','doc.check','project.init','skeleton.create','change.new','change.archive','git.commit','git.push','standards.validate','ai.apply','change.validate','open','ai.summarize-diff',
+  'doc.show','change.evidence','doc.check','project.init','skeleton.create','change.new','change.archive','git.commit','git.push','ai.apply','change.validate','open','ai.summarize-diff',
   'skill.list','skill.file','skill.scan','skill.addPrompt','skill.edit','skill.configure','architecture.prompt','architecture.prompt.configure','doc.scan.configure'
 ];
 const slots = ['overview.widget','change.detail.panel','adr.detail.panel','standards.detail.panel','architecture.detail.panel','command.palette.action'];
 export const adapterContract = { protocol: 1, request: ['action','context','instruction'], response: ['files','validation','summary','sessionId'], transports: ['cli','http','mcp'], slots };
-const lintEntries = w => Array.isArray(w.config.lint) ? w.config.lint : [];
 function plugins(w) {
   return { contract: adapterContract, plugins: Object.entries(w.config.plugins || {}).filter(([, p]) => p && ['cli','http','mcp'].includes(p.kind)).map(([id, p]) => ({ id, name: p.name || id, version: p.version || null, kind: p.kind, enabled: p.enabled === true, capabilities: Array.isArray(p.capabilities) ? p.capabilities.filter(v => typeof v === 'string') : [], status: p.enabled === true ? 'configured' : 'disabled' })) };
 }
@@ -145,13 +144,6 @@ function makePlan(w, op, a) {
       const inputs = [...c.files,...specs].map(p => [p,hash(readDoc(w,p))]);
       return { command:['openspec','archive',id,'--yes','--json'], validation, scope:[c.directory,`openspec/changes/archive/${today}-${id}`, ...c.files.filter(p => p.startsWith(`${c.directory}/specs/`)).map(p => p.replace(`${c.directory}/`,'openspec/'))], inputs };
     }
-    case 'standards.validate': {
-      const entry = lintEntries(w).find(e => e?.name === a.name);
-      ensure(entry,'NOT_FOUND','未找到 lint 配置');
-      const argv = Array.isArray(entry.command) ? entry.command : typeof entry.command === 'string' ? entry.command.trim().split(/\s+/) : [];
-      ensure(argv.length && argv.every(v => typeof v === 'string' && v && !/[\x00-\x1f]/.test(v)),'INVALID_CONFIG','lint command 必须是 argv 或无引号的空格分隔命令');
-      return { command:argv, scope:'执行仓库声明的本地工具；仅在信任仓库与工具时确认' };
-    }
     case 'git.commit': {
       const message = label(a.message,'提交信息',500), diff = gitDiff(w,['--cached','--binary']);
       ensure(diff,'NO_CHANGES','请先在 Git 中暂存要提交的文件');
@@ -241,11 +233,7 @@ function perform(w, op, a, phase, confirmation) {
     else if (plan.files) output = writeFiles(w,plan.files,op==='project.init'?initDisk:disk);
     else {
       const [command,...args] = plan.command;
-      output = op==='change.archive'?runOpenSpec(w.root,args,{timeout:60000}):run(w.root,command,args,{strict:op!=='standards.validate',timeout:60000});
-      if (op === 'standards.validate') {
-        try { output.diagnostics = JSON.parse(output.stdout); } catch { output.diagnostics = null; }
-        output.passed = output.exitCode === 0;
-      }
+      output = op==='change.archive'?runOpenSpec(w.root,args,{timeout:60000}):run(w.root,command,args,{timeout:60000});
     }
     if (isGit) {
       try { audit(w,op,'succeeded'); } catch (e) { output.auditWarning = e.message; }
@@ -255,7 +243,7 @@ function perform(w, op, a, phase, confirmation) {
 }
 function context(w, op, a) {
   const c = a.id ? known(changes(w),a.id) : null;
-  const wanted = [...(c?.files || []),...walk(w.root,`${w.config.openspecDir}/specs`).filter(p=>Object.hasOwn(c?.metadata.versions || {},p.split('/').at(-2))),...adrs(w).filter(x=>c && (x.metadata.changeId === c.id || (Array.isArray(c.metadata.adrs) && c.metadata.adrs.includes(x.id)))).map(x=>x.path),...standardFiles(w).files.filter(p=>p.endsWith('.md')),...walk(w.root,w.config.architectureDir).filter(p=>c && Array.isArray(c.metadata.architecture) && c.metadata.architecture.includes(p))];
+  const wanted = [...(c?.files || []),...walk(w.root,`${w.config.openspecDir}/specs`).filter(p=>Object.hasOwn(c?.metadata.versions || {},p.split('/').at(-2))),...adrs(w).filter(x=>c && (x.metadata.changeId === c.id || (Array.isArray(c.metadata.adrs) && c.metadata.adrs.includes(x.id)))).map(x=>x.path),...(fs.lstatSync(path.join(w.root,'AGENTS.md'),{throwIfNoEntry:false})?.isFile()?['AGENTS.md']:[]),...walk(w.root,w.config.architectureDir).filter(p=>c && Array.isArray(c.metadata.architecture) && c.metadata.architecture.includes(p))];
   let budget = 24000;
   const capture = raw => { const content = raw.slice(0,Math.min(6000,budget)); budget -= content.length; return { content, truncated:content.length<raw.length }; };
   const files = [...new Set(wanted)].slice(0,20).flatMap(p=> budget ? [{ path:p,...capture(readDoc(w,p)) }] : []);
@@ -303,7 +291,7 @@ export function execute(root, op, a = {}, phase, token) {
     case 'project.init.status': return projectStatus(w);
     case 'change.validate': return runOpenSpec(w.root,['validate',changeId(a.id),'--strict']);
     case 'version': return versions(w);
-    case 'skill.list': return {...projectSkills(w),lint:standardFiles(w).lint};
+    case 'skill.list': return projectSkills(w);
     case 'skill.file': return skillFile(w,a);
     case 'skill.scan': return scanSkills(w,a);
     case 'skill.addPrompt': return skillAddPrompt(w,a);

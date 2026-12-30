@@ -40,10 +40,11 @@ test('op 为当前 Web 操作提供通用 JSON 入口，写入先预览后确认
   const listed=op('--list');
   assert.equal(listed.status,0,listed.stderr);
   assert.deepEqual(JSON.parse(listed.stdout).data.operations,webOperations);
-  for(const current of ['overview','doc.show','doc.scan.configure','skill.list','skill.scan','skill.addPrompt','skill.edit','skill.configure','architecture.prompt','architecture.prompt.configure','change.new','change.archive','git.status','git.commit','git.push','standards.validate','project.init','skeleton.create']){
+  for(const current of ['overview','doc.show','doc.scan.configure','skill.list','skill.scan','skill.addPrompt','skill.edit','skill.configure','architecture.prompt','architecture.prompt.configure','change.new','change.archive','git.status','git.commit','git.push','project.init','skeleton.create']){
     assert.ok(webOperations.includes(current),current);
   }
   assert.equal(webOperations.includes('adr.list'),false);
+  assert.equal(webOperations.includes('standards.validate'),false);
   const doc=op('doc.show','--args',JSON.stringify({path:'README.md'}));
   assert.equal(doc.status,0,doc.stderr);
   assert.equal(JSON.parse(doc.stdout).schemaVersion,1);
@@ -51,6 +52,9 @@ test('op 为当前 Web 操作提供通用 JSON 入口，写入先预览后确认
   const unknown=op('adr.list');
   assert.equal(unknown.status,1);
   assert.equal(JSON.parse(unknown.stdout).error.code,'INVALID_INPUT');
+  const retired=op('standards.validate','--args',JSON.stringify({name:'demo'}));
+  assert.equal(retired.status,1);
+  assert.equal(JSON.parse(retired.stdout).error.code,'INVALID_INPUT');
   const malformed=op('doc.show','--args','not-json');
   assert.equal(malformed.status,1);
   assert.equal(JSON.parse(malformed.stdout).error.code,'INVALID_INPUT');
