@@ -39,9 +39,9 @@ test('索引从配置的 OpenSpec 根扫描，去重排除且不自动迁移旧�
   assert.equal(call('doc.show',{path:'docs/legacy.md'}).kind,'markdown');
   assert.deepEqual(apply({mode:'add',path:'specs/'}).added,[]);
   assert.deepEqual(apply({mode:'add',path:'extra/tutorial'}).added,['extra/tutorial/readme.md']);
-  assert.deepEqual(apply({mode:'add',path:'extra'}).added,[]);
+  assert.deepEqual(apply({mode:'add',path:'extra'}).added,['extra/rules/rules.md']);
   assert.deepEqual(apply({mode:'remove',path:'extra/tutorial'}).removed,[]);
-  assert.equal(call('doc.index').count,3);
+  assert.equal(call('doc.index').count,4);
   assert.equal(call('doc.show',{path:'extra/adr/a.md'}).kind,'markdown');
   assert.deepEqual(apply({mode:'add',path:'docs'}).added,['docs/legacy.md']);
   assert.equal(call('doc.index').legacyDirectory,null);

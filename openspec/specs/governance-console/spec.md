@@ -6,7 +6,7 @@
 ## Requirements
 
 ### Requirement: 仓库文件是事实源
-系统 SHALL 从仓库文件和 Git 获取数据，并在 CLI 与 Web 中使用同一份结构化结果。
+系统 SHALL 从仓库文件和 Git 获取治理数据，Web 与 SpecDesk 的受控 CLI 操作 SHALL 使用共享 Core。
 
 #### Scenario: 刷新投影
 - **WHEN** 用户更新仓库 Markdown 后刷新总览
@@ -17,11 +17,19 @@
 - **THEN** 系统在 pending 中展示它而不改变已发布版本
 
 ### Requirement: 受控操作
-系统 SHALL 校验操作、提供预览并要求人工确认后执行；归档 SHALL 由 OpenSpec 完成。
+SpecDesk 的 Web 操作和 CLI 受控操作 SHALL 使用共享 Core 校验操作、提供预览，并要求确认后执行；Web 归档 SHALL 由 OpenSpec 完成。CLI 的原生 OpenSpec 入口遵循 OpenSpec 自身的确认规则。
 
 #### Scenario: 仅预览新建
 - **WHEN** 用户发起新建 ADR 但尚未确认
 - **THEN** 系统展示拟写路径和补丁而不改动仓库
+
+#### Scenario: 仅预览写入
+- **WHEN** 用户通过 Web 或 `specdesk op` 发起写入操作但尚未确认
+- **THEN** 系统展示拟写路径、差异或结果并返回预览 token，不修改仓库
+
+#### Scenario: 确认后执行
+- **WHEN** 用户使用当前预览返回的 token 确认 CLI 写入操作，或使用 Web 预览确认写入
+- **THEN** Core 重新校验操作和预览是否过期，仅在令牌有效时执行；取消、错误或过期令牌不写入仓库
 
 ### Requirement: 本地安全预览
 系统 SHALL 只在回环地址提供带凭证的 Web API，并拦截仓库外文件读取。
@@ -53,7 +61,7 @@ Web SHALL 提供可通过鼠标或键盘返回上级的共享面包屑；当前�
 - **THEN** 旧记录继续可见，归档项按归档日期倒序显示在未归档需求之后
 
 ### Requirement: 架构与 ADR 按记录日期排序
-系统 SHALL 在 CLI 与 Web 中分别按记录日期倒序展示架构文档和 ADR，不使用文件修改时间。
+Web SHALL 按各自记录日期倒序展示架构文档和 ADR，不使用文件修改时间。
 
 #### Scenario: 查看最新架构变化
 - **WHEN** 读取架构文档列表
@@ -64,7 +72,7 @@ Web SHALL 提供可通过鼠标或键盘返回上级的共享面包屑；当前�
 - **THEN** 按有效的元数据日期倒序展示，同日按路径排序，缺少有效日期的记录排最后
 
 ### Requirement: 文档索引支持仓库内扫描目录
-系统 SHALL 从项目级扫描配置生成文档索引，默认使用配置的 OpenSpec 根目录，并保留存在的根目录 `README.md` 和 `AGENTS.md`。CLI 与 Web SHALL 使用同一个 Core。
+Web SHALL 从项目级扫描配置生成文档索引，默认使用配置的 OpenSpec 根目录，并保留存在的根目录 `README.md` 和 `AGENTS.md`。
 
 #### Scenario: 使用默认目录
 - **WHEN** 项目未配置额外目录
@@ -91,7 +99,7 @@ Web SHALL 提供可通过鼠标或键盘返回上级的共享面包屑；当前�
 
 #### Scenario: 修改收录上限
 - **WHEN** 用户在「管理扫描目录」里输入新的正整数上限
-- **THEN** 可预览索引变化并确认保存到项目配置；CLI 和 Web 使用相同上限，取消或无效输入不改变设置
+- **THEN** 可预览索引变化并确认保存到项目配置，取消或无效输入不改变设置
 
 ### Requirement: 文档页提供扫描目录管理
 Web SHALL 在现有「文档」Tab 的中间列表区显示左侧目录筛选与右侧文档列表，不改变外层全局导航、右侧上下文或正文布局。「管理扫描目录」入口位于筛选栏，提供自定义目录的添加和移除操作；默认目录不可移除。
@@ -129,5 +137,77 @@ Web SHALL 在顶栏右侧提供可通过键盘操作的「?」帮助按钮。
 
 #### Scenario: 浏览命令说明
 - **WHEN** 用户打开帮助
-- **THEN** 在可滚动的模态弹窗内按用途列出当前版本的全部 CLI 业务命令、参数和用途，并明确 OpenSpec 初始化使用 `specdesk project init`
+- **THEN** 在可滚动的模态弹窗内说明 `specdesk init`、`specdesk ui`、`specdesk op`、`specdesk openspec` 的用途，并给出查看原生 OpenSpec 完整帮助的方法
 - **AND** 弹窗可通过关闭按钮或 Esc 关闭，不执行命令、不修改仓库
+
+### Requirement: UI idle shutdown is opt-in
+本地服务 SHALL 默认禁用空闲退出，启动时显示策略，正常关闭时显示原因。
+
+#### Scenario: Manual shutdown
+- **WHEN** 用户省略 --idle 或指定 0 后按 Ctrl+C
+- **THEN** 服务启动时提示不会因空闲退出，停止时报告 SIGINT
+
+#### Scenario: Explicit timeout
+- **WHEN** 用户指定正数秒且空闲达到该时长
+- **THEN** 服务关闭并报告空闲超时
+
+#### Scenario: Discover idle policy in command help
+- **WHEN** 用户查看 `specdesk ui --help` 或 Web 顶栏命令帮助中的 `specdesk ui`
+- **THEN** 两处均说明默认不因空闲退出，并给出显式开启空闲退出的用法
+
+### Requirement: Current and historical architecture
+Web SHALL separate current architecture from historical records and remove standalone ADR controls without changing existing ADR files or links.
+
+#### Scenario: Browse architecture
+- **WHEN** the architecture page loads
+- **THEN** show the explicitly configured valid overview first, keep other current files readable, and show history collapsed only if records exist
+
+#### Scenario: Missing overview
+- **WHEN** no valid overview is configured
+- **THEN** explain how to configure it and do not pick a substitute automatically
+
+### Requirement: Repository architecture prompt
+Web SHALL display a copyable architecture prompt and support previewed project-level edits and restoring the built-in text.
+
+#### Scenario: Use the default
+- **WHEN** no customization exists and the dialog opens
+- **THEN** show the built-in prompt without writing a file or calling a model
+
+#### Scenario: Save or restore
+- **WHEN** the user confirms a valid, current preview
+- **THEN** save the setting under the configured OpenSpec root, preserve other keys, and reject stale previews
+
+### Requirement: Minimal SpecDesk CLI
+SpecDesk SHALL 公开 `init`、`ui`、`op` 和 `openspec` 四个入口，并在终端和 Web 命令帮助中准确说明用法。
+
+#### Scenario: Help and removed commands
+- **WHEN** 用户无参运行、查看帮助，或尝试旧 CLI 命令
+- **THEN** 帮助列出四个入口，旧领域命令不再注册，Web 治理功能不因此移除
+
+#### Scenario: Initialize or repair structure
+- **WHEN** 用户执行 `specdesk init`
+- **THEN** 沿用首次接入和补齐结构的原预览确认流程，不迁移或覆盖现有文档
+
+#### Scenario: Native OpenSpec passthrough
+- **WHEN** 用户调用 `specdesk openspec` 并传入原生命令或选项
+- **THEN** 保持原生语法、交互、帮助和退出状态，外层 `--repo` 只指定运行目录
+
+### Requirement: CLI 可调用当前 Web 操作
+SpecDesk SHALL 提供 `specdesk op <操作名> [--args <JSON>] [--confirm <token>]`，将当前 Web 页面使用的共享 Core 操作暴露给不开界面的用户、AI 和脚本。
+
+#### Scenario: 查询可用操作
+- **WHEN** 用户执行 `specdesk op --list`
+- **THEN** 输出包含当前 Web 操作名数组的 v1 JSON，不启动 Web 服务
+
+#### Scenario: 只读操作直接返回
+- **WHEN** 用户调用只读操作并提供可选 JSON 参数
+- **THEN** 直接使用共享 Core 执行并输出 v1 JSON，不写仓库；非法操作、非法参数或只读操作携带 `--confirm` 时返回统一错误并以非零状态退出
+
+#### Scenario: 写入操作预览并确认
+- **WHEN** 用户调用写入操作且未带 `--confirm`
+- **THEN** 输出预览结果与 token，不写入仓库
+- **AND** 使用该 token 携带 `--confirm` 再次调用后写入，过期或错误 token 被拒绝
+
+#### Scenario: 范围与未来一致性
+- **WHEN** 当前 Web 页面通过 Core 提供操作
+- **THEN** 该操作在 `op` 可用操作清单中并有对应调用方式；Web 已移除的 ADR 管理等旧能力不由 `op` 重新暴露

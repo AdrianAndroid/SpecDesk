@@ -13,7 +13,7 @@ export const success = data => ({ schemaVersion: 1, data });
 export function failure(e) {
   return { schemaVersion: 1, error: { code: e instanceof DeskError ? e.code : 'INTERNAL', message: e instanceof DeskError ? e.message : 'SpecDesk 操作失败', ...(e.details ? { details: e.details } : {}) } };
 }
-export const defaults = { openspecDir: 'openspec', adrDir: 'docs/adr', standardsDir: 'docs/standards', architectureDir: 'docs/architecture', docsDir: 'docs' };
+export const defaults = { openspecDir: 'openspec', adrDir: 'docs/adr', architectureDir: 'docs/architecture', docsDir: 'docs' };
 export function run(cwd, command, args, { strict = true, timeout = 20000, env = {} } = {}) {
   const r = spawnSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...env, OPENSPEC_TELEMETRY: '0', GIT_TERMINAL_PROMPT: '0' } });
   const result = { command: [command, ...args], exitCode: r.status, stdout: (r.stdout || '').trimEnd(), stderr: (r.stderr || r.error?.message || '').trimEnd() };
@@ -64,7 +64,9 @@ export function workspace(directory) {
 }
 const reservedScanName = p => p === 'node_modules' || p === 'dist';
 const canonical = (w,p) => path.relative(fs.realpathSync.native(w.root),fs.realpathSync.native(disk(w.root,p))).split(path.sep).join('/');
-const scanExcluded = w => [...new Set([`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,w.config.standardsDir].flatMap(p=>{
+export const settingsDir = w => `${w.config.openspecDir}/specdesk/settings`;
+export const skillsDir = w => `${w.config.openspecDir}/specdesk/skills`;
+const scanExcluded = w => [...new Set([`${w.config.openspecDir}/changes`,settingsDir(w),w.config.adrDir,w.config.architectureDir,skillsDir(w)].flatMap(p=>{
   try { return [p,canonical(w,p)]; } catch { return [p]; }
 }))];
 export const validDocumentLimit = limit => Number.isSafeInteger(limit) && limit > 0;
@@ -311,17 +313,27 @@ export function versions(w, all = changes(w)) {
 }
 function recordDay(value) { return changeDate(value)?.slice(0,10); }
 function newestRecord(a, b) { return changeTime(b) - changeTime(a); }
-export function architectureFiles(w) {
-  return walk(w.root, w.config.architectureDir).map(p => {
+function architectureRecords(w) {
+  return walk(w.root, w.config.architectureDir).filter(p=>!inside(p,settingsDir(w))).map(p => {
     const filenameDay = recordDay(path.basename(p).match(/^\d{4}-\d{2}-\d{2}(?=-)/)?.[0]);
     let m;
     try { m = splitDocument(readDoc(w, p)).frontmatter; }
     catch (e) { if (!['INVALID_CONFIG','TOO_LARGE'].includes(e.code)) throw e; }
     const version = typeof m?.version === 'string' ? semver.valid(m.version) : null;
-    return { path: p, day: recordDay(m?.date) ?? filenameDay, version, milestone: !version && (m?.status === 'milestone' || Boolean(filenameDay)) };
+    const milestone=!version && (m?.status === 'milestone' || Boolean(filenameDay));
+    const historical=Boolean(version || milestone || m?.status==='archived' || inside(p,`${w.config.architectureDir}/history`));
+    return { path: p, day: recordDay(m?.date) ?? filenameDay, version, milestone, historical };
   }).sort((a, b) => newestRecord(a.day, b.day) ||
     Number(b.milestone) - Number(a.milestone) || Number(Boolean(b.version)) - Number(Boolean(a.version)) ||
-    (a.version && b.version ? semver.rcompare(a.version,b.version) : 0) || a.path.localeCompare(b.path)).map(r => r.path);
+    (a.version && b.version ? semver.rcompare(a.version,b.version) : 0) || a.path.localeCompare(b.path));
+}
+export const architectureFiles = w => architectureRecords(w).map(r=>r.path);
+export function architectureWorkspace(w) {
+  const records=architectureRecords(w);
+  const current=records.filter(r=>!r.historical).map(r=>r.path);
+  const configured=w.config.architectureOverview;
+  const overview=current.includes(configured)?configured:null;
+  return {overview,overviewStatus:overview?'ready':configured==null?'unset':'invalid',current:current.filter(p=>p!==overview),history:records.filter(r=>r.historical).map(r=>r.path)};
 }
 export const adrStatuses = ['proposed', 'accepted', 'superseded', 'deprecated'];
 export function adrs(w) {
@@ -333,7 +345,7 @@ export function adrs(w) {
 }
 export function standardFiles(w) {
   const rootFiles = ['AGENTS.md', ...lintFiles].filter(p => fs.lstatSync(path.join(w.root, p), { throwIfNoEntry: false })?.isFile());
-  return { directory: w.config.standardsDir, files: [...rootFiles, ...walk(w.root, w.config.standardsDir)], lint: (Array.isArray(w.config.lint) ? w.config.lint : []).map(l => ({ name: l.name, command: l.command, status: 'not-run' })) };
+  return { files:rootFiles, lint: (Array.isArray(w.config.lint) ? w.config.lint : []).map(l => ({ name: l.name, command: l.command, status: 'not-run' })) };
 }
 export function gitStatus(w) {
   const porcelain = run(w.root, 'git', ['status', '--porcelain=v1', '-z', '--branch']);

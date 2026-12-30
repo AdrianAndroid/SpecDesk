@@ -1,24 +1,33 @@
-# 工作台架构
+# SpecDesk 当前架构总览
 
-SpecDesk 由 CLI、HTTP 和共享 core 组成。Git 仓库是唯一事实源。
+SpecDesk 是本地 Git 仓库的治理工作台。仓库文件与 Git 历史是事实源，不另建数据库。**正式架构基线：** [SpecDesk 0.1.0 架构归档](0.1.0-baseline.md)。本页描述当前实现，不代表新版本已经发布。
 
-**当前正式基线：** [SpecDesk 0.1.0 架构归档](0.1.0-baseline.md)。
+## 系统边界与主链路
 
 ```mermaid
 flowchart LR
-  CLI[CLI] --> Core[SpecDesk Core]
-  Web[本地 Web] --> Core
-  Core --> Git[(Git 仓库)]
+  Init["specdesk init"] --> Core["共享 SpecDesk Core"]
+  UI["specdesk ui"] --> HTTP["回环 HTTP 服务"]
+  Web["浏览器工作台"] --> HTTP --> Core
+  Core --> Repo["Git 仓库：需求、规范、架构和项目设置"]
+  CLI["specdesk openspec"] --> Native["随附 OpenSpec CLI"]
+  Native --> Repo
 ```
+
+`init` 和 Web 的治理操作共用 Core；`specdesk openspec` 则将原生参数交给随附 CLI，按 OpenSpec 自己的交互和确认规则运行。
 
 ## 交互入口
 
-| 接入 | 用途 |
+| 入口 | 用途与边界 |
 | --- | --- |
-| CLI | 终端操作及脚本化输出 |
-| Web | 文档与受控确认 |
+| `specdesk init` | 首次接入或补齐治理结构，预览后确认，不覆盖现有文档。 |
+| `specdesk ui` | 启动仅监听回环地址的 Web 服务；默认不因空闲退出。 |
+| `specdesk openspec` | 透传原生 OpenSpec 命令、参数、输出和退出状态。 |
+| Web 工作台 | 从仓库读取文档和状态；受控写入通过本地 HTTP 进行预览和确认。 |
 
-- [x] 共用 core
-- [x] 绑定回环端口
+## 架构文档与项目设置
 
-阅读 [本地服务 ADR](../adr/0001-local-loopback.md) 或 [开发规范](../standards/project.md)。
+- `specdesk.config.yml` 的 `architectureOverview` 指定当前总览。其余当前文档按需查阅，历史快照和里程碑独立展示，默认折叠；不因展示分类移动文件。已有 ADR 仍可通过原有链接读取。
+- 架构维护提示词默认使用内置文本。用户预览并确认后，自定义内容才保存到 `<openspecDir>/specdesk/settings/prompts.yaml`。配置发生外部变更时拒绝过期确认；恢复默认只清除架构提示词设置，保留其他键。查看和复制不会调用模型或执行命令。
+
+阅读 [本地服务 ADR](../adr/0001-local-loopback.md) 或 [开发规范](../skills/specdesk-dev-standard/SKILL.md)。

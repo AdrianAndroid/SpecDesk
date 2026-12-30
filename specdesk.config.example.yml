@@ -1,7 +1,8 @@
 openspecDir: openspec
 adrDir: docs/adr
-standardsDir: docs/standards
 architectureDir: docs/architecture
+# 可选：指定已有的当前架构总览（仓库相对路径）。
+# architectureOverview: docs/architecture/overview.md
 docsDir: docs
 # 可选：默认扫描 openspecDir，directories 只列额外的仓库相对目录。
 documentScan:

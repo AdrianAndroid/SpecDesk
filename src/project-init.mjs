@@ -9,7 +9,7 @@ import { openspecBin, openspecVersion, runOpenSpec } from './openspec.mjs';
 const configFile='specdesk.config.yml', agents='AGENTS.md';
 const begin='<!-- specdesk:governance:start -->', end='<!-- specdesk:governance:end -->';
 export const initTools=['claude','codex'];
-const governance=['standardsDir','architectureDir','adrDir'];
+const governance=['architectureDir','adrDir'];
 const bundledPaths=['config.yaml','changes/archive/.gitkeep','specs/.gitkeep'];
 const optionalPath=/^(?:\.claude\/commands\/opsx\/[a-z-]+\.md|\.(?:claude|agents)\/skills\/openspec-[a-z-]+\/SKILL\.md|\.agents\/skills\/\.openspec-target)$/;
 const keepPath=/^(?:[^/]+\/)*\.gitkeep$/;
@@ -52,15 +52,16 @@ function layout(w) {
   if(governance.some(key=>state(w,defaults[key]).kind!=='missing'))return {config:w.config,layout:'legacy'};
   const docsDir='openspec/specdesk';
   if(state(w,docsDir).kind!=='missing')return {config:w.config,layout:'occupied'};
-  return {config:{...w.config,docsDir,standardsDir:`${docsDir}/standards`,architectureDir:`${docsDir}/architecture`,adrDir:`${docsDir}/adr`},layout:'default'};
+  return {config:{...w.config,docsDir,architectureDir:`${docsDir}/architecture`,adrDir:`${docsDir}/adr`},layout:'default'};
 }
 function ruleBlock(config,nl) {
   return [begin,'## SpecDesk 项目治理','','- 重要变更先写 OpenSpec 提案、设计、规范与任务，再实现。',
     `- 需求变更写到 \`${config.openspecDir}/changes/\`，正式需求写到 \`${config.openspecDir}/specs/\`。`,
-    `- 代码规范：\`${config.standardsDir}/\`；架构：\`${config.architectureDir}/\`；架构决策记录：\`${config.adrDir}/\`。`,
+    `- 处理需求、规范、架构或开发任务前，若存在，查看 \`${config.openspecDir}/specdesk/settings/skills.yaml\`；只按仓库相对路径读取已启用且适用的 \`${config.openspecDir}/specdesk/skills/<skill-id>/SKILL.md\`，不按名称加载全局同名版本。`,
+    `- 架构：\`${config.architectureDir}/\`；架构决策记录：\`${config.adrDir}/\`。`,
     '- 重要架构变化新增快照。除非用户明确授权，不修改、不删除、不重命名已有基线和历史快照。当前架构说明不是历史快照。',
     '- 正式版本按版本号留档，未发版的重要变化记录为里程碑，不虚构版本号。',
-    '- 严格校验：`specdesk change validate <变更 ID>`。', end].join(nl);
+    '- 严格校验：`specdesk openspec validate <变更 ID> --strict`。', end].join(nl);
 }
 function ruleState(current,config) {
   if(current.kind==='missing')return 'missing';
@@ -95,8 +96,8 @@ function generated(tools) {
       // Keep the optional official workflows usable without a global OpenSpec binary.
       const source=fs.readFileSync(initDisk(temp,p),'utf8');
       const workflow=optionalPath.test(p)&&p.endsWith('.md');
-      const guide='\n\n**SpecDesk 项目规则：** 开始前先读取仓库根目录的 `AGENTS.md`（若存在）。创建变更用 `specdesk change new <变更 ID> "<标题>"`，归档用 `specdesk change archive <变更 ID>`；默认只预览，用户确认后才加 `--yes` 执行。历史架构快照只追加、不覆盖。\n';
-      result.set(p,workflow?source.replace(/\bopenspec (?=(?:context|status|instructions|list|schemas|show|validate)\b)/g,'specdesk openspec ').replace(/\bopenspec new change "<name>"(?: --schema "<schema-name>")?/g,'specdesk change new "<name>" "<title>"')+guide:source);
+      const guide='\n\n**SpecDesk 项目规则：** 开始前先读取仓库根目录的 `AGENTS.md`（若存在）。创建变更用 `specdesk openspec new change <变更 ID>`，严格校验用 `specdesk openspec validate <变更 ID> --strict`。需要不开界面执行工作台操作时，用 `specdesk op --list` 查看操作，写入先预览并凭 token 确认。归档前须完成所有任务并经用户确认，可在 SpecDesk 工作台归档。历史架构快照只追加、不覆盖。\n';
+      result.set(p,workflow?source.replace(/\bopenspec (?=(?:archive|context|instructions|list|new|schemas|show|status|update|validate)\b)/g,'specdesk openspec ')+guide:source);
     }
     if(bundledPaths.some(p=>!result.has(`openspec/${p}`)))fail('COMMAND_FAILED','OpenSpec 未生成预期项目文件');
     return result;

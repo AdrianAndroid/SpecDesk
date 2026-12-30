@@ -4,6 +4,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import yaml from 'yaml';
+import { architecturePrompt } from './architecture-prompt.mjs';
+import { projectSkills, readSkillText, skillAddPrompt, skillFile, skillPlan, scanSkills, writeSkillBundle } from './project-skills.mjs';
+import { architectureWorkspace, settingsDir, skillsDir, text } from './repository.mjs';
 import { createPublication } from './publication.mjs';
 import { initDisk, projectPlan, projectStatus } from './project-init.mjs';
 import { runOpenSpec } from './openspec.mjs';
@@ -18,7 +21,12 @@ const label = (value, field, max = 200) => {
 };
 const meta = (data, content) => `---\n${yaml.stringify(data)}---\n\n${content}`;
 const known = (rows, id) => rows.find(c => c.id === id || c.directory === id) || fail('NOT_FOUND', `未找到 ${id}`);
-export const actions = ['project.init','doc.scan.configure','change.new','change.archive','adr.new','adr.status','git.commit','git.push','standards.validate','skeleton.create','ai.apply'];
+export const actions = ['project.init','skill.create','skill.edit','skill.configure','doc.scan.configure','architecture.prompt.configure','change.new','change.archive','adr.new','adr.status','git.commit','git.push','standards.validate','skeleton.create','ai.apply'];
+export const webOperations = [
+  'overview','project.init.status','change.list','version','architecture.workspace','doc.index','git.status','git.diff','plugin.list','ai.sessions.list',
+  'doc.show','change.evidence','doc.check','project.init','skeleton.create','change.new','change.archive','git.commit','git.push','standards.validate','ai.apply','change.validate','open','ai.summarize-diff',
+  'skill.list','skill.file','skill.scan','skill.addPrompt','skill.edit','skill.configure','architecture.prompt','architecture.prompt.configure','doc.scan.configure'
+];
 const slots = ['overview.widget','change.detail.panel','adr.detail.panel','standards.detail.panel','architecture.detail.panel','command.palette.action'];
 export const adapterContract = { protocol: 1, request: ['action','context','instruction'], response: ['files','validation','summary','sessionId'], transports: ['cli','http','mcp'], slots };
 const lintEntries = w => Array.isArray(w.config.lint) ? w.config.lint : [];
@@ -70,10 +78,40 @@ function scanPlan(w, a) {
   const index = { oldLimit:limit, newLimit:next.limit, added:after.paths.filter(p=>!oldPaths.has(p)), removed:before.paths.filter(p=>!newPaths.has(p)), truncated:after.truncated, partial:before.partial||after.partial };
   return { index, files:[filePreview(w,filename,config.toString(),previous)], inputs:{before,after} };
 }
+function promptSettings(w) {
+  const filename=`${settingsDir(w)}/prompts.yaml`;
+  const file=disk(w.root,filename,{missing:true});
+  const stat=fs.lstatSync(file,{throwIfNoEntry:false});
+  if(stat && (!stat.isFile() || stat.size>65536)) fail('INVALID_CONFIG','提示词配置必须是 64 KiB 以内的普通 YAML 文件');
+  const previous=stat?text(w.root,filename):null;
+  const yamlDoc=yaml.parseDocument(previous??'{}');
+  ensure(!yamlDoc.errors.length && (yamlDoc.contents==null || yaml.isMap(yamlDoc.contents)),'INVALID_CONFIG','提示词配置必须是 YAML 对象');
+  const entry=yamlDoc.get('architecture',true);
+  ensure(entry===undefined || (yaml.isScalar(entry) && typeof entry.value==='string' && entry.value.trim() && entry.value.length<=12000),'INVALID_CONFIG','architecture 提示词必须是 12000 字符以内的非空文本');
+  return {filename,previous,yamlDoc,data:{path:filename,version:hash(JSON.stringify([filename,previous])),custom:entry!==undefined,prompt:entry?.value??architecturePrompt}};
+}
+function promptPlan(w,a){
+  const {filename,previous,yamlDoc,data}=promptSettings(w);
+  ensure(a.baseVersion===data.version,'STALE_PREVIEW','提示词配置已更改，请关闭后重新打开');
+  if(a.mode==='reset'){
+    ensure(data.custom,'NO_CHANGES','已使用默认提示词');
+    yamlDoc.delete('architecture');
+  }else if(a.mode==='save'){
+    ensure(typeof a.prompt==='string' && a.prompt.trim() && a.prompt.length<=12000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(a.prompt),'INVALID_INPUT','提示词必须是 12000 字符以内的非空文本');
+    if(!yamlDoc.contents) yamlDoc.contents=yamlDoc.createNode({});
+    yamlDoc.set('architecture',a.prompt);
+  }else fail('INVALID_INPUT','未知提示词设置操作');
+  if(yamlDoc.contents) yamlDoc.contents.flow=false;
+  const content=yamlDoc.toString();
+  ensure(Buffer.byteLength(content)<=65536,'TOO_LARGE','提示词配置不能超过 64 KiB');
+  return {files:[filePreview(w,filename,content,previous)]};
+}
 function makePlan(w, op, a) {
   const today = new Date().toISOString().slice(0,10);
   switch (op) {
     case 'project.init': return projectPlan(w,a,filePreview);
+    case 'skill.create': case 'skill.edit': case 'skill.configure': return skillPlan(w,op,a,filePreview);
+    case 'architecture.prompt.configure': return promptPlan(w,a);
     case 'doc.scan.configure': return scanPlan(w,a);
     case 'change.new': {
       const id = changeId(a.id), title = label(a.title,'标题'), base = `${w.config.openspecDir}/changes/${id}`;
@@ -135,7 +173,7 @@ function makePlan(w, op, a) {
       const files = a.files.map(entry => {
         const p = allowed(w,entry?.path);
         // OpenSpec changes require validation in an isolated workspace, not a direct overlay.
-        const protectedDirs=[`${w.config.openspecDir}/specs`,`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,w.config.standardsDir];
+        const protectedDirs=[`${w.config.openspecDir}/specs`,`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,settingsDir(w),skillsDir(w)];
         ensure(p.startsWith(`${w.config.docsDir}/`) && !protectedDirs.some(dir=>p.startsWith(`${dir}/`)) && /\.md$/i.test(p) && !seen.has(p),'INVALID_PATH','AI 写回仅支持普通 Markdown，不覆盖需求、规范、架构快照或 ADR');
         seen.add(p);
         const before = readDoc(w,p);
@@ -166,7 +204,7 @@ function makePlan(w, op, a) {
     default: fail('INVALID_INPUT','未知操作');
   }
 }
-function writeFiles(w, files, resolve = disk) {
+function writeFiles(w, files, resolve = disk, read = readDoc) {
   const completed = [];
   try {
     for (const {path:p,content,previous} of files) {
@@ -174,19 +212,19 @@ function writeFiles(w, files, resolve = disk) {
       resolve(w.root,p,{missing:true});
       if (previous === null) fs.writeFileSync(abs,content,{ flag:'wx' });
       else {
-        ensure(readDoc(w,p) === previous,'STALE_PREVIEW',`${p} 已改变`);
+        ensure(read(w,p) === previous,'STALE_PREVIEW',`${p} 已改变`);
         const temp = fs.mkdtempSync(path.join(path.dirname(abs),'.specdesk-'));
-        try { const file=path.join(temp,'update'); fs.writeFileSync(file,content,{mode:fs.statSync(abs).mode & 0o777}); ensure(readDoc(w,p) === previous,'STALE_PREVIEW',`${p} 已改变`); fs.renameSync(file,abs); }
+        try { const file=path.join(temp,'update'); fs.writeFileSync(file,content,{mode:fs.statSync(abs).mode & 0o777}); ensure(read(w,p) === previous,'STALE_PREVIEW',`${p} 已改变`); fs.renameSync(file,abs); }
         finally { fs.rmSync(temp,{recursive:true,force:true}); }
       }
       completed.push(p);
     }
   } catch (e) { if (!completed.length && resolve===disk) throw e; fail('PARTIAL_WRITE','操作未完整执行，请根据结果检查仓库',{ completed, remaining:files.slice(completed.length).map(f=>f.path), reason:e.message }); }
-  return { written:completed, ...(completed.length?{next:'specdesk git status'}:{}) };
+  return { written:completed, ...(completed.length?{next:'git status'}:{}) };
 }
 function perform(w, op, a, phase, confirmation) {
   const plan = makePlan(w,op,a), token = hash(JSON.stringify({ op, plan }));
-  const publicPlan = { ...plan, files:plan.files?.map(({path,diff,content,previous})=>({path,diff,content,baseHash:previous===null?null:hash(previous)})), token, inputs:undefined };
+  const publicPlan = { ...plan, files:plan.files?.map(({path,diff,content,previous})=>({path,diff,content,baseHash:previous===null?null:hash(previous)})), token, inputs:undefined,bundle:undefined };
   if (phase !== 'apply') return publicPlan;
   ensure(typeof confirmation === 'string' && confirmation === token,'STALE_PREVIEW','预览已过期，请重新预览并确认');
   const isGit = op.startsWith('git.');
@@ -197,7 +235,10 @@ function perform(w, op, a, phase, confirmation) {
       // Use OpenSpec to create the canonical default-root metadata before our editable templates.
       if (w.config.openspecDir === 'openspec') runOpenSpec(w.root,['new','change',plan.scaffolding.id,'--json']);
       output = writeFiles(w,plan.files.map(f=>f.path===`${plan.scaffolding.base}/proposal.md`?{...f,content:f.content.replace(/^---\n/,`---\ncreatedAt: '${new Date().toISOString()}'\n`)}:f));
-    } else if (plan.files) output = writeFiles(w,plan.files,op==='project.init'?initDisk:disk);
+    } else if (plan.bundle) output = writeSkillBundle(w,plan);
+    else if (op==='skill.edit'||op==='skill.configure') output = writeFiles(w,plan.files,disk,readSkillText);
+    else if (op==='architecture.prompt.configure') output = writeFiles(w,plan.files,disk,(workspace,p)=>text(workspace.root,p));
+    else if (plan.files) output = writeFiles(w,plan.files,op==='project.init'?initDisk:disk);
     else {
       const [command,...args] = plan.command;
       output = op==='change.archive'?runOpenSpec(w.root,args,{timeout:60000}):run(w.root,command,args,{strict:op!=='standards.validate',timeout:60000});
@@ -248,7 +289,7 @@ export function execute(root, op, a = {}, phase, token) {
   switch (op) {
     case 'overview': {
       const all = changes(w), dirs = Object.entries(defaults).map(([kind]) => { const p=w.config[kind]; return {kind,path:p,exists:fs.statSync(disk(w.root,p,{missing:true}),{throwIfNoEntry:false})?.isDirectory() || false}; });
-      return { repository:path.basename(w.root), githubUrl:githubRepository(w.root), directories:dirs, versions:versions(w,all), activeChanges:all.filter(c=>c.state==='active'), adrCount:adrs(w).length, standards:standardFiles(w), git:gitStatus(w) };
+      return { repository:path.basename(w.root), githubUrl:githubRepository(w.root), directories:dirs, versions:versions(w,all), activeChanges:all.filter(c=>c.state==='active'), adrCount:adrs(w).length, skillCount:(()=>{try{return projectSkills(w).skills.length;}catch{return null;}})(), git:gitStatus(w) };
     }
     case 'change.list': return changes(w);
     case 'change.show': return known(changes(w),a.id);
@@ -262,10 +303,15 @@ export function execute(root, op, a = {}, phase, token) {
     case 'project.init.status': return projectStatus(w);
     case 'change.validate': return runOpenSpec(w.root,['validate',changeId(a.id),'--strict']);
     case 'version': return versions(w);
-    case 'standards.list': return standardFiles(w);
+    case 'skill.list': return {...projectSkills(w),lint:standardFiles(w).lint};
+    case 'skill.file': return skillFile(w,a);
+    case 'skill.scan': return scanSkills(w,a);
+    case 'skill.addPrompt': return skillAddPrompt(w,a);
     case 'adr.list': return adrs(w);
     case 'adr.show': return known(adrs(w),a.id);
     case 'architecture.list': return architectureFiles(w);
+    case 'architecture.workspace': return architectureWorkspace(w);
+    case 'architecture.prompt': return promptSettings(w).data;
     case 'doc.list': return documentIndex(w,{legacy:false}).paths;
     case 'doc.index': return documentIndex(w);
     case 'doc.show': return document(w,a.path);

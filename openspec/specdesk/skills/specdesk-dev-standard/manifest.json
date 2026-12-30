@@ -1,0 +1,11 @@
+{
+  "name": "specdesk-dev-standard",
+  "version": "1.0.0",
+  "ks-meta": {
+    "displayName": "SpecDesk 开发规范",
+    "platform": [
+      "MyFlicker-Work模式",
+      "MyFlicker-Code模式"
+    ]
+  }
+}

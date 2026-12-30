@@ -11,8 +11,6 @@
 .requirement-status .badge.complete{color:var(--good)}
 .requirement-reader .requirement-header{align-items:flex-start;gap:12px}
 .requirement-header h1{font-size:clamp(21px,3vw,30px);font-weight:740;margin-block:10px 2px;overflow-wrap:anywhere}
-.sync-state{max-width:50%;padding:4px 9px;border:1px solid var(--border);border-radius:8px;color:var(--muted);font-size:12px}
-.sync-state.synced{color:var(--good)}
 .requirement-toolbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--surface)}
 .requirement-toolbar nav{display:flex;gap:6px;flex-wrap:wrap}
 .requirement-toolbar button[aria-current]{color:var(--accent);border-color:var(--accent)}

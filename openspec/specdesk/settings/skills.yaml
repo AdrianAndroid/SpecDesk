@@ -1,0 +1,13 @@
+skills:
+  specdesk-requirements:
+    enabled: true
+    when: 维护 SpecDesk 的 OpenSpec 需求。新建、继续讨论、修改验收条款或归档需求时使用。
+  specdesk-standards:
+    enabled: true
+    when: 沉淀开发经验并维护 SpecDesk 项目规范。新增或修改项目技能、整理可复用规则时使用。
+  specdesk-architecture:
+    enabled: true
+    when: 维护 SpecDesk 架构总览与历史。创建架构说明或判断代码变更是否需要更新架构时使用。
+  specdesk-dev-standard:
+    enabled: true
+    when: 约束 SpecDesk 代码和契约修改。修改本仓库的实现、测试或业务契约时使用。

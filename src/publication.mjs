@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import yaml from 'yaml';
-import { changeId, disk, fail } from './repository.mjs';
+import { changeId, disk, fail, settingsDir, skillsDir } from './repository.mjs';
 import { runOpenSpec } from './openspec.mjs';
 
 const clean = (v, max=800) => typeof v==='string' ? v.trim().slice(0,max) : '';
@@ -41,7 +41,7 @@ export function createPublication(w,args,phase,confirm) {
   } else {
     if(!draft.summary || draft.openQuestions.length) fail('VALIDATION_FAILED','需要已整理的总结正文，且没有待确认项');
     const summaryPath=`${w.config.docsDir}/summaries/${id}.md`;
-    if([`${w.config.openspecDir}/specs`,`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,w.config.standardsDir].some(dir=>summaryPath.startsWith(`${dir}/`))) fail('UNSUPPORTED','总结目录与治理目录重叠');
+    if([`${w.config.openspecDir}/specs`,`${w.config.openspecDir}/changes`,w.config.adrDir,w.config.architectureDir,settingsDir(w),skillsDir(w)].some(dir=>summaryPath.startsWith(`${dir}/`))) fail('UNSUPPORTED','总结目录与治理目录重叠');
     files={[summaryPath]:`# ${single(draft.title)}\n\n${draft.summary}\n\n## 参考来源\n\n${bullets(sources)}\n`};
   }
   const logical=Object.keys(files);

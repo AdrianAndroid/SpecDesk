@@ -1,30 +1,18 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from 'commander';
-import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { execute, actions } from '../src/core.mjs';
-import { fail, failure, run, success, workspace } from '../src/repository.mjs';
-import { runOpenSpec } from '../src/openspec.mjs';
+import { actions, execute, webOperations } from '../src/core.mjs';
+import { fail, failure, run, success } from '../src/repository.mjs';
+import { openspecBin } from '../src/openspec.mjs';
 import { serve } from '../src/server.mjs';
 
 const program=new Command();
-program.name('specdesk').description('本地仓库治理工作台（不使用独立数据库）').option('--repo <dir>','仓库目录',process.cwd()).option('--json','输出 v1 JSON').exitOverride().configureOutput({writeErr:()=>{}});
-function pretty(op,data,previewHint) {
-  if(op==='doc.show') return data.content;
-  if(op==='doc.toc') return data.map(t=>`${'  '.repeat(t.level-1)}${t.text}  #${t.anchor}`).join('\n');
-  if(op==='version') return [`项目版本：${data.projectVersion || '未发布'}`,...data.capabilities.map(c=>`${c.capability}  ${c.version}`),...data.pending.map(c=>`待发布  ${c.capability}  ${c.version}`)].join('\n');
-  if(op==='git.status') return [`分支：${data.branch || 'detached'}  ahead ${data.ahead} / behind ${data.behind}`,...data.files.map(f=>`${f.status} ${f.path}`),...data.recent.map(c=>`${c.commit} ${c.title}`)].join('\n');
-  if(op==='overview') return [`${data.repository} · ${data.git.branch || 'detached'}`,`正式版本：${data.versions.projectVersion || '未发布'} · 进行中：${data.activeChanges.length} · ADR：${data.adrCount} · 规范文件：${data.standards.files.length}`,...data.directories.filter(d=>!d.exists).map(d=>`未找到 ${d.path} → specdesk skeleton ${d.kind} --dry-run`)].join('\n');
-  if(['change.list','adr.list'].includes(op)) return data.map(d=>`${d.id}  ${d.state || d.status || '—'}  ${d.title}`).join('\n') || '没有记录';
-  if(op==='doc.list') {
-    const {paths,limit,truncated,partial,legacyDirectory}=data;
-    return [...paths,...(truncated?[`已达到 ${limit} 篇收录上限，可用 specdesk doc scan limit 调整。`]:[]),...(partial?['已触及遍历保护或目录无法读取，索引可能不完整。']:[]),...(legacyDirectory?[`旧目录 ${legacyDirectory}/ 中还有未纳入扫描的文档，可通过 specdesk doc scan add 手动添加。`]:[])].join('\n');
-  }
-  if(data?.token) return [`预览：${op}`, ...(data.index?[`扫描上限：${data.index.oldLimit} → ${data.index.newLimit}`,`索引变化：新增 ${data.index.added.length} 篇，移出 ${data.index.removed.length} 篇（不删除文件）`,...data.index.added.map(p=>`+ ${p}`),...data.index.removed.map(p=>`- ${p}`),...(data.index.truncated?['新索引达到收录上限。']:[]),...(data.index.partial?['已触及遍历保护或目录无法读取，索引可能不完整。']:[])]:[]), ...(data.command?[data.command.join(' ')]:[]), ...(data.scope?[`影响：${JSON.stringify(data.scope)}`]:[]), ...(data.diff?[data.diff]:[]), ...(data.files||[]).map(f=>f.diff), previewHint ?? '没有改动；核对后使用 --yes 执行。'].join('\n');
-  return JSON.stringify(data,null,2);
-}
-function report(op,data,previewHint) { console.log(program.opts().json ? JSON.stringify(success(data),null,2) : pretty(op,data,previewHint)); }
-async function confirmProjectInit() {
+program.name('specdesk').description('本地仓库治理工作台（不使用独立数据库）')
+  .option('--repo <dir>','仓库目录',process.cwd()).option('--json','输出 v1 JSON（op 始终输出 JSON）')
+  .enablePositionalOptions().helpCommand(false).exitOverride().configureOutput({writeErr:()=>{}});
+
+async function confirmInit() {
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try {
     return await new Promise(resolve=>{
@@ -39,82 +27,48 @@ async function confirmProjectInit() {
     rl.close();
   }
 }
-async function invoke(op,args,opts={}) {
-  const root=program.opts().repo;
-  if(opts.yes && opts.dryRun) fail('INVALID_INPUT','--yes 与 --dry-run 不能同时使用');
-  if(['project.init','doc.scan.configure'].includes(op) && opts.yes && !opts.confirm) fail('INVALID_INPUT','请先用 --json 预览，再以 --yes --confirm <token> 确认');
-  let result;
-  if(opts.yes&&opts.confirm) result=execute(root,op,args,'apply',opts.confirm);
-  else {
-    result=execute(root,op==='doc.list'&&!program.opts().json?'doc.index':op,args);
-    if(opts.yes) result=execute(root,op,args,'apply',result.token);
-    else if(op==='project.init') {
-      const pending=result.files.length>0;
-      const interactive=pending && process.stdin.isTTY && process.stdout.isTTY && !program.opts().json && !opts.dryRun && opts.confirm===undefined;
-      report(op,result,!pending?'无需初始化；没有待写入的文件。':interactive?'以上是预览，尚未写入文件。':'仅预览，未写入文件。脚本可用 --json 获取令牌，再以 --yes --confirm <token> 执行。');
-      if(!interactive) return;
-      if(!await confirmProjectInit()) {
-        console.log('\n已取消初始化，未写入文件。');
-        return;
-      }
-      result=execute(root,op,args,'apply',result.token);
-      console.log('初始化完成。');
+
+program.command('init').description('初始化或补齐 OpenSpec、治理目录和协作规则（终端内可确认）')
+  .option('--tools <list>','选装 Claude Code / Codex：claude,codex')
+  .option('--skip-rules','不修改已有 AGENTS.md，也不创建缺失的规则文件')
+  .option('--dry-run','只显示预览，不询问确认')
+  .option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token')
+  .option('--json','输出 v1 JSON').action(async opts=>{
+    const {repo:root,json}=program.opts();
+    const asJson=json||opts.json;
+    const args={tools:opts.tools?.split(',').map(x=>x.trim()),skipRules:opts.skipRules||false};
+    const op='project.init';
+    const report=data=>console.log(JSON.stringify(asJson?success(data):data,null,2));
+    if(opts.yes && opts.dryRun) fail('INVALID_INPUT','--yes 与 --dry-run 不能同时使用');
+    if(opts.yes && !opts.confirm) fail('INVALID_INPUT','请先用 --json 预览，再以 --yes --confirm <token> 确认');
+    if(opts.yes) return report(execute(root,op,args,'apply',opts.confirm));
+    const preview=execute(root,op,args);
+    if(asJson) return report(preview);
+    const pending=preview.files.length>0;
+    const interactive=pending && process.stdin.isTTY && process.stdout.isTTY && !opts.dryRun && opts.confirm===undefined;
+    const hint=!pending?'无需初始化；没有待写入的文件。':interactive?'以上是预览，尚未写入文件。':'仅预览，未写入文件。脚本可用 --json 获取令牌，再以 --yes --confirm <token> 执行。';
+    console.log(['预览：项目初始化',`影响：${JSON.stringify(preview.scope)}`,...preview.files.map(f=>f.diff),hint].join('\n'));
+    if(!interactive) return;
+    if(!await confirmInit()) {
+      console.log('\n已取消初始化，未写入文件。');
+      return;
     }
-  }
-  report(op,result);
-  if((op==='doc.check' || op==='standards.validate') && result.passed===false) process.exitCode=2;
-}
-function cmd(parent,syntax,desc,op,buildArgs=()=>({}),opts=[]) {
-  const c=parent.command(syntax).description(desc);
-  for(const [flag,help] of opts) c.option(flag,help);
-  if(actions.includes(op)||['discussion.publish','discussion.edit'].includes(op)) c.option('--dry-run',op==='project.init'?'只显示预览，不询问确认':'只显示预览（默认）').option('--yes','同意执行').option('--confirm <token>','绑定此前 JSON 预览的 token');
-  return c.action((...args)=>{ const options=args.at(-2); return invoke(op,buildArgs(args.slice(0,-2),options),options); });
-}
-const id=([id])=>({id}), pathArg=([path])=>({path}), pair=([id,title])=>({id,title});
-const group=(name,desc)=>program.command(name).description(desc);
-cmd(program,'overview','仓库、规范、架构和 Git 总览','overview');
-cmd(program,'version','能力正式版本、待发布版本和时间线','version');
-cmd(program,'skeleton <kind>','生成缺失目录骨架','skeleton.create',([kind])=>({kind}));
-cmd(program,'open <path>','用系统默认应用打开，或在 Finder 中显示','open',([path],o)=>({path,reveal:o.reveal}),[['--reveal','在文件管理器中显示']]);
-const project=group('project','接入项目与治理初始化');
-cmd(project,'status','检查项目接入状态','project.init.status');
-cmd(project,'init','预览并补齐 OpenSpec、治理目录和协作规则（终端内可确认）','project.init',(_,o)=>({tools:o.tools?.split(',').map(x=>x.trim()),skipRules:o.skipRules||false}),[['--tools <list>','选装 Claude Code / Codex：claude,codex'],['--skip-rules','不修改已有 AGENTS.md，也不创建缺失的规则文件']]);
-const oss=group('openspec','查询随附 OpenSpec 的项目与变更信息');
-for(const name of ['status','instructions','list','schemas','show','validate','context']) {
-  oss.command(`${name} [args...]`).option('--json','原样传给 OpenSpec').allowUnknownOption().action((args,options)=>{
-    const data=runOpenSpec(workspace(program.opts().repo).root,[name,...args,...(options.json||program.opts().json?['--json']:[])],{strict:false});
-    if(data.stdout)console.log(data.stdout);
-    if(data.stderr)console.error(data.stderr);
-    process.exitCode=data.exitCode??1;
+    const result=execute(root,op,args,'apply',preview.token);
+    console.log('初始化完成。');
+    report(result);
   });
-}
-const change=group('change','OpenSpec 变更');
-cmd(change,'list','列出变更','change.list'); cmd(change,'show <id>','读取变更','change.show',id); cmd(change,'validate <id>','OpenSpec 严格校验','change.validate',id); cmd(change,'new <id> <title>','创建变更骨架','change.new',pair); cmd(change,'archive <id>','使用 OpenSpec 归档','change.archive',id);
-cmd(change,'evidence <id>','列出阶段证据与相关文档','change.evidence',id);
-const discussion=group('discussion','对话定稿与本地草稿');
-function readDraft(file){try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{fail('INVALID_INPUT','无法读取草稿 JSON');}}
-cmd(discussion,'publish <draft-file>','预览并写入需求或总结','discussion.publish',([file])=>readDraft(file));
-cmd(discussion,'edit <id> <draft-file>','预览并保存本地草稿修订','discussion.edit',([id,file])=>({...readDraft(file),id}));
-const standards=group('standards','代码规范与 lint');
-cmd(standards,'list','列出规范和 lint 命令','standards.list'); cmd(standards,'validate <name>','明确确认后执行 lint','standards.validate',([name])=>({name}));
-const adr=group('adr','架构决策记录');
-cmd(adr,'list','列出 ADR','adr.list'); cmd(adr,'show <id>','读取 ADR','adr.show',id); cmd(adr,'new <id> <title>','创建 ADR 草稿','adr.new',pair); cmd(adr,'status <id> <status>','校验并流转 ADR 状态','adr.status',([id,status])=>({id,status}));
-cmd(group('architecture','架构文档'),'list','列出架构文档','architecture.list');
-const doc=group('doc','Markdown 文档'); cmd(doc,'list','列出仓库文档','doc.list'); cmd(doc,'show <path>','查看正文','doc.show',pathArg); cmd(doc,'toc <path>','查看目录','doc.toc',pathArg); cmd(doc,'check <path>','检查链接、图片和标题','doc.check',pathArg);
-const scan=doc.command('scan').description('管理文档扫描目录与收录上限');
-cmd(scan,'show','显示扫描目录、收录上限与索引状态','doc.index');
-for(const mode of ['add','remove']) cmd(scan,`${mode} <path>`,mode==='add'?'预览添加扫描目录':'预览移除扫描目录','doc.scan.configure',([path])=>({mode,path}));
-cmd(scan,'limit <count>','预览修改扫描收录上限','doc.scan.configure',([count])=>({mode:'limit',limit:/^\d+$/.test(count)?Number(count):null}));
-const git=group('git','审计及受控 Git 操作'); cmd(git,'status','工作区、分支及提交','git.status'); cmd(git,'diff','显示暂存与未暂存 diff','git.diff'); cmd(git,'commit <message>','只提交暂存区','git.commit',([message])=>({message})); cmd(git,'push','只推送当前分支到其 upstream','git.push');
-cmd(group('plugin','插件能力发现'),'list','列出插件和协议','plugin.list');
-const ai=group('ai','本地上下文和草稿审批（不调用模型）');
-for(const op of ['refine','review']) cmd(ai,`${op} <id>`,'组装离线变更上下文',`ai.${op}`,([id],o)=>({id,instruction:o.instruction}),[['--instruction <text>','补充指令']]);
-cmd(ai,'draft-adr','组装 ADR 草稿上下文','ai.draft-adr',(_,o)=>({topic:o.topic}),[['--topic <text>','ADR 主题']]);
-cmd(ai,'summarize-diff','组装 Git diff 上下文','ai.summarize-diff'); cmd(ai.command('sessions').description('供应商会话预留'),'list','查询会话占位状态','ai.sessions.list');
-cmd(ai,'apply <draft-file>','校验并审批离线草稿 JSON','ai.apply',([file])=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{fail('INVALID_INPUT','无法读取草稿 JSON');}});
-program.command('ui').description('启动回环 HTTP 并打开浏览器').option('--no-open','不打开浏览器').option('--idle <seconds>','空闲关闭时间；0 不自动关闭','0').action(async opts=>{
+
+program.command('ui').description('启动回环 HTTP 并打开浏览器').option('--no-open','不打开浏览器').option('--skill-plan','从标准输入读取 Skill 写操作 JSON，只输出预览，不启动 Web').option('--idle <seconds>','默认空闲不自动退出；设为正数启用超时（秒）','0').option('--json','输出 v1 JSON').addHelpText('after','\n示例：specdesk ui --idle 1800  # 空闲 30 分钟后退出').action(async opts=>{
+  if(opts.skillPlan){
+    const chunks=[];let size=0;
+    for await(const chunk of process.stdin){size+=chunk.length;if(size>14*1024*1024)fail('TOO_LARGE','预览输入过大');chunks.push(chunk);}
+    let input;
+    try{input=JSON.parse(Buffer.concat(chunks).toString());}catch{fail('INVALID_INPUT','标准输入必须为 JSON');}
+    if(!['skill.create','skill.import','skill.edit','skill.configure'].includes(input?.op))fail('INVALID_INPUT','仅支持 Skill 写操作预览');
+    console.log(JSON.stringify(success(execute(program.opts().repo,input.op,input.args)),null,2));return;
+  }
   if(!/^\d+$/.test(opts.idle) || Number(opts.idle)>86400) fail('INVALID_INPUT','--idle 必须在 0 至 86400 秒之间');
-  const idleSeconds=Number(opts.idle);
+  const idleSeconds=Number(opts.idle), json=program.opts().json||opts.json;
   const {server,url}=await serve(program.opts().repo,{idleSeconds});
   const policy=idleSeconds ? `空闲 ${idleSeconds} 秒后自动退出` : '空闲不自动退出';
   let reason;
@@ -127,20 +81,62 @@ program.command('ui').description('启动回环 HTTP 并打开浏览器').option
     });
   }
   server.once('close',()=>console.error(`SpecDesk 已停止 · ${reason ?? '服务关闭'}`));
-  if(program.opts().json) console.error(policy);
-  console.log(program.opts().json?JSON.stringify(success({url,pid:process.pid})): `SpecDesk · ${url}\nPID ${process.pid} · ${policy} · Ctrl+C 停止`);
+  if(json) console.error(policy);
+  console.log(json?JSON.stringify(success({url,pid:process.pid})): `SpecDesk · ${url}\nPID ${process.pid} · ${policy} · Ctrl+C 停止`);
   if(opts.open) {
     const command=process.platform==='darwin'?'open':process.platform==='linux'?'xdg-open':null;
     if(command) { const r=run(process.cwd(),command,[url],{strict:false}); if(r.exitCode!==0) console.error('浏览器未能打开，请手动访问上面的地址。'); }
   }
 });
-program.action(()=>invoke('overview',{}));
+
+program.command('op [operation]').description('调用 Web 同源的 Core 操作，输出 v1 JSON；写操作先预览，再凭 token 确认')
+  .option('--args <json>','操作参数，JSON 对象，默认 {}')
+  .option('--confirm <token>','确认并执行此前预览返回的 token')
+  .option('--list','列出当前 Web 操作名')
+  .option('--json','输出 v1 JSON（op 始终输出 JSON）')
+  .addHelpText('after','\n示例：\n  specdesk op --list\n  specdesk op skill.list\n  specdesk op doc.show --args \'{"path":"README.md"}\'\n  specdesk op skill.configure --args \'{"id":"frontend-design","enabled":true,"scope":"all"}\'\n  specdesk op skill.configure --args \'{"id":"frontend-design","enabled":true,"scope":"all"}\' --confirm <token>')
+  .action((operation,opts)=>{
+    if(opts.list){console.log(JSON.stringify(success({operations:webOperations}),null,2));return;}
+    if(!operation)fail('INVALID_INPUT','请指定操作名；使用 specdesk op --list 查看');
+    if(!webOperations.includes(operation))fail('INVALID_INPUT',`不支持命令 ${operation}；使用 specdesk op --list 查看`);
+    let args={};
+    if(opts.args!==undefined){
+      try{args=JSON.parse(opts.args);}catch{fail('INVALID_INPUT','--args 必须是 JSON 对象');}
+      if(!args||typeof args!=='object'||Array.isArray(args))fail('INVALID_INPUT','--args 必须是 JSON 对象');
+    }
+    if(opts.confirm!==undefined&&!actions.includes(operation))fail('INVALID_INPUT','只读操作不接受 --confirm');
+    const data=execute(program.opts().repo,operation,args,opts.confirm===undefined?undefined:'apply',opts.confirm);
+    console.log(JSON.stringify(success(data),null,2));
+  });
+
+program.command('openspec [args...]').description('原样运行随附的 OpenSpec CLI').helpOption(false).allowUnknownOption().action(async ()=>{
+  if(program.opts().json) fail('INVALID_INPUT','OpenSpec 的 --json 请按原生命令用法传入');
+  // The parent stops parsing at the command; use its raw tail, including any `--`.
+  const child=spawn(process.execPath,[openspecBin(),...program.args.slice(1)],{cwd:program.opts().repo,stdio:'inherit'});
+  const signals=['SIGINT','SIGTERM','SIGHUP'];
+  const forward=Object.fromEntries(signals.map(signal=>[signal,()=>child.kill(signal)]));
+  for(const signal of signals) process.on(signal,forward[signal]);
+  let result;
+  try {
+    result=await new Promise((resolve,reject)=>{
+      child.once('error',reject);
+      child.once('close',(code,signal)=>resolve({code,signal}));
+    });
+  } finally {
+    for(const signal of signals) process.off(signal,forward[signal]);
+  }
+  if(result.signal) process.kill(process.pid,result.signal);
+  else process.exitCode=result.code;
+});
+
+program.action(()=>program.outputHelp());
 try { await program.parseAsync(process.argv); }
 catch(e) {
   if(e instanceof CommanderError && e.exitCode===0) process.exit(0);
   const result=failure(e instanceof CommanderError?{details:{reason:e.message}}:e);
   if(e instanceof CommanderError) {result.error.code='INVALID_INPUT';result.error.message=e.message;}
-  if(program.opts().json || process.argv.includes('--json')) console.log(JSON.stringify(result,null,2));
+  const command=program.commands.find(c=>c.name()===program.args[0]);
+  if(program.opts().json || command?.opts().json || command?.name()==='op') console.log(JSON.stringify(result,null,2));
   else console.error(`${result.error.code}: ${result.error.message}${result.error.details?'\n'+JSON.stringify(result.error.details,null,2):''}`);
   process.exitCode=1;
 }

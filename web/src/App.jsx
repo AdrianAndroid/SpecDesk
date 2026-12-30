@@ -2,6 +2,8 @@ import React, {useEffect,useMemo,useRef,useState} from 'react';
 import {railWidth,useWorkspaceLayout} from './workspace-layout.js';
 import {DocumentIndex} from './DocumentIndex.jsx';
 import {CliHelp} from './CliHelp.jsx';
+import {ProjectSkills} from './ProjectSkills.jsx';
+import {ArchitecturePrompt} from './ArchitecturePrompt.jsx';
 import './workspace-layout.css';
 const RequirementTerminal=React.lazy(()=>import('./RequirementTerminal.jsx'));
 import {createRoot} from 'react-dom/client';
@@ -10,8 +12,8 @@ import taskLists from 'markdown-it-task-lists';
 import hljs from 'highlight.js/lib/common';
 import './style.css';
 import './requirement-reader.css';
-const navigation=[['overview','◫','总览','overview'],['changes','◈','需求演进','change list'],['standards','☷','代码规范','standards list'],['architecture','◇','架构与 ADR','architecture list'],['docs','▤','文档','doc list'],['git','⌘','Git','git status'],['plugins','⬡','插件与 AI','plugin list']];
-const operations={overview:['overview','project.init.status'],changes:['change.list','version'],standards:['standards.list'],architecture:['architecture.list','adr.list'],docs:['doc.index'],git:['git.status','git.diff'],plugins:['plugin.list','ai.sessions.list']};
+const navigation=[['overview','◫','总览','specdesk ui'],['changes','◈','需求演进','specdesk openspec list'],['standards','☷','代码规范','specdesk ui'],['architecture','◇','架构','specdesk ui'],['docs','▤','文档','specdesk ui'],['git','⌘','Git','git status'],['plugins','⬡','插件与 AI','specdesk ui']];
+const operations={overview:['overview','project.init.status'],changes:['change.list','version'],standards:[],architecture:['architecture.workspace'],docs:['doc.index'],git:['git.status','git.diff'],plugins:['plugin.list','ai.sessions.list']};
 const statusName={active:'进行中',complete:'已完成 · 待归档',archived:'已归档',proposed:'提议',accepted:'已采纳',superseded:'已替代',deprecated:'已弃用',major:'Major',minor:'Minor',patch:'Patch'};
 const assetURL=p=>`/api/files/asset?path=${encodeURIComponent(p)}`;
 const rawURL=p=>`/api/files/raw?path=${encodeURIComponent(p)}`;
@@ -86,8 +88,6 @@ function Row({title,sub,end,onClick}){return onClick?<button className="row" onC
 const schemas={
   'change.new':['新建 OpenSpec 变更',[['id','变更 ID','add-your-change'],['title','变更标题','描述新能力']]],
   'change.archive':['归档 OpenSpec 变更',[['id','变更 ID','']]],
-  'adr.new':['新建 ADR',[['id','ADR ID','0002-local-design'],['title','标题','架构决策']]],
-  'adr.status':['流转 ADR 状态',[['id','ADR ID',''],['status','目标状态',['accepted','superseded','deprecated']]]],
   'git.commit':['提交暂存内容',[['message','提交信息','feat: ...']]],
   'git.push':['推送到 upstream',[]],
   'standards.validate':['运行 lint',[['name','命令名称','']]],
@@ -103,11 +103,11 @@ function App(){
   const [theme,setTheme]=useState(localStorage.getItem('specdesk-theme')||'light');
   const [section,setSection]=useState(()=>{const p=new URLSearchParams(location.search);return p.has('change')?'changes':p.has('doc')?'docs':'overview';});
   const [changeKey,setChangeKey]=useState(()=>new URLSearchParams(location.search).get('change'));
-  const [sync,setSync]=useState('');
+  const [syncError,setSyncError]=useState('');
   const [connection,setConnection]=useState('connecting'),[issue,setIssue]=useState(null),[notice,setNotice]=useState('');
   const [summary,setSummary]=useState(null),[payload,setPayload]=useState([]),[busy,setBusy]=useState(true),[refresh,setRefresh]=useState(0);
   const [target,setTarget]=useState(()=>({path:new URLSearchParams(location.search).get('doc'),anchor:safeDecode(location.hash.slice(1))}));
-  const [doc,setDoc]=useState(null),[selection,setSelection]=useState(null),[validation,setValidation]=useState(null),[agent,setAgent]=useState(null),[filter,setFilter]=useState('all');
+  const [doc,setDoc]=useState(null),[validation,setValidation]=useState(null),[agent,setAgent]=useState(null),[filter,setFilter]=useState('all');
   const [dialog,setDialog]=useState(null),[pending,setPending]=useState(false);
   const [evidence,setEvidence]=useState(null),[terminalOpen,setTerminalOpen]=useState(false),[terminalStarted,setTerminalStarted]=useState(false),[maxTerminal,setMaxTerminal]=useState(false);
   const layout=useWorkspaceLayout();
@@ -137,8 +137,8 @@ function App(){
         const result=changeKey?await request(`/api/docs/live?${new URLSearchParams({path:target.path,version})}`,{signal:controller.signal}):{doc:await api('doc.show',{path:target.path})};
         if(!live)return;
         if(result.doc){setDoc(result.doc);version=result.version||'';}
-        setSync('已同步');
-      }catch(e){if(live){setSync(e.code==='NOT_FOUND'?'文件已移动或不存在':e.code==='DISCONNECTED'?'连接中断，内容未同步':'无法读取文件，内容未同步');if(!changeKey)setIssue(e);}}
+        setSyncError('');
+      }catch(e){if(live){if(changeKey)setSyncError(e.code==='NOT_FOUND'?'文件已移动或不存在':e.code==='DISCONNECTED'?'连接中断，无法读取文件':'无法读取文件');else setIssue(e);}}
       finally{if(live&&changeKey)timer=setTimeout(load,2000);}
     }
     void load();return()=>{live=false;clearTimeout(timer);controller.abort();};
@@ -147,8 +147,8 @@ function App(){
   useEffect(()=>{if(renderedPath===target.path&&target.anchor)document.getElementById(target.anchor)?.scrollIntoView();},[renderedPath,target.path,target.anchor]);
   useEffect(()=>{if(!changeKey||connection!=='connected')return;let live=true;setEvidence(null);api('change.evidence',{id:changeKey}).then(v=>{if(live)setEvidence(v);},()=>{});return()=>{live=false;};},[connection,changeKey,refresh]);
   useEffect(()=>{const el=dialogRef.current;if(dialog&&!el.open)el.showModal();else if(!dialog&&el?.open)el.close();},[dialog]);
-  function openDoc(path,anchor='',key=changeKey) {setDoc(d=>d?.path===path?d:null);setSync('');setIssue(null);setTarget({path,anchor});history.replaceState(null,'',`?${new URLSearchParams({doc:path,...(key?{change:key}:{})})}${anchor?`#${encodeURIComponent(anchor)}`:''}`);}
-  function setPage(key){setChangeKey(null);setEvidence(null);setSection(key);setDoc(null);setTarget({path:null});setSelection(null);setAgent(null);setIssue(null);setPayload([]);setBusy(true);setFilter('all');history.replaceState(null,'',location.pathname);if(key===section)setRefresh(v=>v+1);}
+  function openDoc(path,anchor='',key=changeKey) {setDoc(d=>d?.path===path?d:null);setSyncError('');setIssue(null);setTarget({path,anchor});history.replaceState(null,'',`?${new URLSearchParams({doc:path,...(key?{change:key}:{})})}${anchor?`#${encodeURIComponent(anchor)}`:''}`);}
+  function setPage(key){setChangeKey(null);setEvidence(null);setSection(key);setDoc(null);setTarget({path:null});setAgent(null);setIssue(null);setPayload([]);setBusy(true);setFilter('all');history.replaceState(null,'',location.pathname);if(key===section)setRefresh(v=>v+1);}
   function handle(e){setIssue(e);if(e.code==='DISCONNECTED'||e.code==='FORBIDDEN')setConnection('closed');}
   const perform=(op,args)=>api(op,args).then(r=>{setNotice('操作结果已更新');setValidation(r);},handle);
   const clip=(s)=>navigator.clipboard.writeText(s).then(()=>setNotice('已复制'),handle);
@@ -160,7 +160,7 @@ function App(){
     else {const r=await api(dialog.op,args,'apply',dialog.plan.token);setDialog(null);setNotice(dialog.op==='project.init'&&!r.written.length?'没有需要写入的文件':'操作已执行');setValidation(r);setRefresh(v=>v+1);}
   }catch(e){setDialog(d=>({...d,error:e}));}finally{setPending(false);}}
   const sectionTitle=navigation.find(([key])=>key===section)[2];
-  const quickCommand=`specdesk ${navigation.find(i=>i[0]===section)[3]}`;
+  const quickCommand=navigation.find(i=>i[0]===section)[3];
   const [one,two]=payload;
   const listPaths=(items)=> <Rows>{items.map(p=><Row key={p} title={p.split('/').at(-1)} sub={p} onClick={()=>openDoc(p)}/>)}</Rows>;
   const selectedChange=section==='changes'&&changeKey&&Array.isArray(one)?one.find(c=>c.directory===changeKey):null;
@@ -169,7 +169,6 @@ function App(){
   const specFiles=changeFiles.filter(p=>fileName(p)==='spec.md');
   const taskFile=changeFiles.find(p=>fileName(p)==='tasks.md');
   function chooseChange(c){setSection('changes');setChangeKey(c.directory);setValidation(null);setAgent(null);const file=c.files.find(p=>p.endsWith('/proposal.md'))||c.files.find(p=>p.endsWith('.md'));if(file)openDoc(file,'',c.directory);else{setDoc(null);setTarget({path:null});history.replaceState(null,'',`?${new URLSearchParams({change:c.directory})}`);}}
-  const chooseAdr=a=>{setSelection(a);openDoc(a.path);};
   const printVersions=v=><><div className="version-current"><strong>{v.projectVersion||'尚未发布'}</strong><span>当前项目版本</span></div><Rows>{v.capabilities.map(c=><Row key={c.capability} title={c.capability} sub={c.previousVersion?`上一版本 ${c.previousVersion}`:null} end={c.version}/>)}</Rows>{v.pending.length>0&&<p className="muted">待发布：{v.pending.map(c=>`${c.capability} ${c.version}`).join('、')}</p>}</>;
   const wideTerminal=terminalOpen&&maxTerminal;
   const sideButton=(side,open)=> <WorkspaceButton icon={side} label={`${open?'收起':'展开'}${side==='left'?'左栏':'右栏'}`} aria-expanded={open} aria-controls={`workspace-${side}`} onClick={()=>toggleSide(side,open)}/>;
@@ -193,10 +192,10 @@ function App(){
         {issue&&<div role="alert" className="alert">{issue.code}: {issue.message}{issue.details&&<pre>{JSON.stringify(issue.details,null,2)}</pre>}<button onClick={()=>setIssue(null)}>关闭</button></div>}
         {notice&&<div role="status" className="notice">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
         {busy&&<p className="muted" role="status">正在读取仓库…</p>}
-        {!changeKey&&<div className="page-title"><div><div className="eyebrow">REPOSITORY GOVERNANCE</div><h1>{doc?.title||navigation.find(i=>i[0]===section)[2]}</h1><p>{doc?.path||({overview:'从仓库文件查看需求、规范、架构和交付状态。',changes:'OpenSpec 变更、任务进度与能力版本。',standards:'规范正文、配置与显式执行的校验工具。',architecture:'阅读架构演进与决策记录。',docs:'浏览仓库 Markdown、结构图和资源。',git:'检查工作区与暂存区，再确认提交或推送。',plugins:'查看适配器契约与供应商无关的离线草稿。'})[section]}</p></div><button onClick={()=>{setValidation(null);setRefresh(v=>v+1);}}>↻ 刷新</button></div>}
+        {!changeKey&&<div className="page-title"><div><div className="eyebrow">REPOSITORY GOVERNANCE</div><h1>{doc?.title||navigation.find(i=>i[0]===section)[2]}</h1><p>{doc?.path||({overview:'从仓库文件查看需求、规范、架构和交付状态。',changes:'OpenSpec 变更、任务进度与能力版本。',standards:'管理项目 Skill 与显式执行的 Lint 校验。',architecture:'查看当前架构与重要历史版本。',docs:'浏览仓库 Markdown、结构图和资源。',git:'检查工作区与暂存区，再确认提交或推送。',plugins:'查看适配器契约与供应商无关的离线草稿。'})[section]}</p></div><div className="actions">{section==='architecture'&&<ArchitecturePrompt api={api}/>}<button onClick={()=>{setValidation(null);setRefresh(v=>v+1);}}>↻ 刷新</button></div></div>}
         {!changeKey&&doc&&<Panel title="文档正文" action={<div className="actions"><button onClick={()=>perform('doc.check',{path:doc.path})}>检查链接</button><a className="button" href={rawURL(doc.path)} target="_blank" rel="noopener noreferrer">原文 ↗</a><button onClick={()=>{setDoc(null);setTarget({path:null});history.replaceState(null,'',location.pathname);}}>关闭文档</button></div>}><Document doc={doc} theme={theme} open={openDoc}/></Panel>}
         {!busy&&section==='overview'&&one&&<>
-          <div className="metrics">{[['正式版本',one.versions.projectVersion||'未发布','changes'],['进行中变更',one.activeChanges.length,'changes'],['ADR 记录',one.adrCount,'architecture'],['规范文件',one.standards.files.length,'standards'],['工作区改动',one.git.files.length,'git']].map(([n,v,k])=><button key={n} onClick={()=>setPage(k)}><small>{n}</small><strong>{v}</strong><span>查看详情 ↗</span></button>)}</div>
+          <div className="metrics">{[['正式版本',one.versions.projectVersion||'未发布','changes'],['进行中变更',one.activeChanges.length,'changes'],['项目 Skill',one.skillCount??'—','standards'],['工作区改动',one.git.files.length,'git']].map(([n,v,k])=><button key={n} onClick={()=>setPage(k)}><small>{n}</small><strong>{v}</strong><span>查看详情 ↗</span></button>)}</div>
           {two&&<Panel title="项目接入" detail={two.root} action={<button className="primary" disabled={!two.git||two.layout==='occupied'} onClick={()=>launch('project.init')}>初始化 SpecDesk</button>}>
             <Rows>{[
               <Row key="tool" title="随附 OpenSpec CLI" end={two.toolReady?two.openSpecVersion:'需要修复 SpecDesk 安装'}/>,
@@ -216,14 +215,15 @@ function App(){
         {section==='changes'&&(changeKey||(!busy&&one))&&<>
           {changeKey?<div className="requirement-layout">
             <section className="panel requirement-reader">
-              <header className="requirement-header"><div><button onClick={()=>setPage('changes')}>← 返回变更列表</button><h1>{selectedChange?.title||doc?.title||'需求文档'}</h1>{selectedChange&&<small>{selectedChange.id}</small>}</div><div className="actions"><span role="status" className={cls('sync-state',sync==='已同步'&&'synced')}>{target.path?(sync||'正在读取…'):'暂无需求文档'}</span></div></header>
+              <header className="requirement-header"><div><button onClick={()=>setPage('changes')}>← 返回变更列表</button><h1>{selectedChange?.title||doc?.title||'需求文档'}</h1>{selectedChange&&<small>{selectedChange.id}</small>}</div></header>
               <div className="requirement-toolbar">
                 <nav aria-label="需求文档">{changeFiles.map(p=>fileName(p)!=='spec.md'||specFiles.length===1
                   ?<PathTip key={p} paths={[p]}><button aria-current={p===target.path?'page':undefined} onClick={()=>openDoc(p)}>{fileLabel(p,changeFiles)}</button></PathTip>
                   :p===specFiles[0]&&<PathTip key={p} paths={specFiles}><select aria-label="选择规范" value={specFiles.includes(target.path)?target.path:''} onChange={e=>{if(e.target.value)openDoc(e.target.value);}}><option value="" disabled>规范</option>{specFiles.map(f=><option key={f} value={f}>{fileLabel(f,changeFiles)}</option>)}</select></PathTip>)}</nav>
                 {target.path&&<PathTip paths={[target.path]}><a className="button" href={rawURL(target.path)} target="_blank" rel="noopener noreferrer">查看原文 ↗</a></PathTip>}
               </div>
-              {doc?<Document doc={doc} theme={theme} open={(p,a)=>changeFiles.includes(p)?openDoc(p,a):(setChangeKey(null),setSection('docs'),openDoc(p,a,null))}/>:<Empty>{sync||'请选择一份需求文档'}</Empty>}
+              {target.path&&syncError&&<div role="alert" className="alert">{syncError}{doc?'，下方显示上次读取的内容。':'。'}</div>}
+              {doc?<Document doc={doc} theme={theme} open={(p,a)=>changeFiles.includes(p)?openDoc(p,a):(setChangeKey(null),setSection('docs'),openDoc(p,a,null))}/>:!target.path?<Empty>请选择一份需求文档</Empty>:!syncError&&<Empty><span role="status">正在读取需求文档…</span></Empty>}
             </section>
           </div>:<>
           <Panel title="变更列表"><Rows>{one.map(c=><Row key={c.directory} title={c.title} sub={`${c.id} · ${formatChangeDate(c.archivedAt||c.createdAt)}`} end={<Status value={changeStatus(c)}/>} onClick={()=>chooseChange(c)}/>)}</Rows></Panel>
@@ -231,18 +231,24 @@ function App(){
           <Panel title="版本时间线" action={<select aria-label="筛选时间线" value={filter} onChange={e=>setFilter(e.target.value)}>{['all','active','archived','major','minor','patch',...two.capabilities.map(c=>`cap:${c.capability}`)].map(k=><option key={k} value={k}>{k==='all'?'全部':statusName[k]||k.replace('cap:','')}</option>)}</select>}><Rows>{[...two.pending.map(c=>({...c,state:'active'})),...two.timeline.map(c=>({...c,state:'archived'}))].filter(c=>filter==='all'||[c.state,c.bump,`cap:${c.capability}`].includes(filter)).map((c,i)=><Row key={i} title={`${c.capability} · ${c.version}`} sub={[c.changeId,c.archivedAt,c.commit,c.summary].filter(Boolean).join(' · ')} end={<Status value={c.bump||c.state}/>}/>)}</Rows></Panel>
                   </>}
         </>}
-        {!busy&&section==='standards'&&one&&<><Panel title="规范与配置" detail={one.directory}>{listPaths(one.files)}</Panel><Panel title="Lint 校验" detail="仅在信任该仓库与工具时执行。"><Rows>{one.lint.map(x=><Row key={x.name} title={x.name} sub={Array.isArray(x.command)?x.command.join(' '):x.command} end="预览命令" onClick={()=>launch('standards.validate',{name:x.name})}/>)}</Rows></Panel></>}
-        {!busy&&section==='architecture'&&one&&<><Panel title="架构文档">{listPaths(one)}</Panel><Panel title="架构决策记录" action={<button className="primary" onClick={()=>launch('adr.new')}>＋ 新建 ADR</button>}><Rows>{two.map(a=><Row key={a.path} title={a.title} sub={`${a.id} · ${formatDate(a.date)}`} end={<Status value={a.status}/>} onClick={()=>chooseAdr(a)}/>)}</Rows>{selection?.status&&<div className="actions panel-actions"><button onClick={()=>launch('adr.status',{id:selection.id})}>流转 {selection.id} 的状态</button></div>}</Panel></>}
+        {section==='standards'&&<ProjectSkills api={api} refresh={refresh} runLint={name=>launch('standards.validate',{name})}/>}
+        {!busy&&section==='architecture'&&one&&<>
+          <Panel title="当前架构">
+            {one.overview?<Rows>{[<Row key={one.overview} title="架构总览" sub={one.overview} onClick={()=>openDoc(one.overview)}/>]}</Rows>:<Empty>{one.overviewStatus==='invalid'?'配置的架构总览不存在或不是当前架构文档。':'尚未指定架构总览。'} 可在 <code>specdesk.config.yml</code> 中设置 <code>architectureOverview</code>。</Empty>}
+            {one.current.length>0&&<><h3 className="panel-actions">模块文档</h3>{listPaths(one.current)}</>}
+          </Panel>
+          {one.history.length>0&&<section className="panel"><details><summary>历史架构（{one.history.length}）</summary>{listPaths(one.history)}</details></section>}
+        </>}
         {!busy&&section==='docs'&&one?.sources&&<Panel title="仓库文档"><DocumentIndex index={one} api={api} listPaths={listPaths} onUpdate={index=>setPayload([index])}/></Panel>}
         {!busy&&section==='git'&&one&&<><Panel title="工作区" detail={`${one.branch||'detached'} · ↑ ${one.ahead} / ↓ ${one.behind}`} action={<div className="actions"><button onClick={()=>launch('git.commit')}>预览提交</button><button onClick={()=>launch('git.push')}>预览推送</button></div>}><Rows>{one.files.map(f=><Row key={f.path} title={f.path} sub={f.previousPath} end={<Status value={f.status}/>}/>)}</Rows></Panel><Panel title="Git diff"><details open><summary>已暂存</summary><pre>{two.staged||'没有已暂存差异'}</pre></details><details><summary>未暂存</summary><pre>{two.working||'没有未暂存差异'}</pre></details></Panel><Panel title="最近提交"><Rows>{one.recent.map(c=><Row key={c.commit} title={c.title} sub={c.date} end={c.commit}/>)}</Rows></Panel></>}
-        {!busy&&section==='plugins'&&one&&<><Panel title="适配器" detail="仅发现配置，不启动未经批准的插件。"><Rows>{one.plugins.map(p=><Row key={p.id} title={p.name} sub={`${p.kind} · ${p.capabilities.join(' / ')}`} end={<Status value={p.status}/>}/>)}</Rows></Panel><Panel title="离线 AI 草稿" detail="本地上下文不会上传给模型。" action={<button className="primary" onClick={()=>launch('ai.apply')}>导入草稿</button>}><div className="actions panel-actions"><button onClick={()=>api('ai.summarize-diff').then(setAgent,handle)}>组装 Git diff 上下文</button><button onClick={()=>api('ai.draft-adr').then(setAgent,handle)}>组装 ADR 上下文</button><button onClick={()=>setAgent(two)}>会话状态</button></div></Panel></>}
+        {!busy&&section==='plugins'&&one&&<><Panel title="适配器" detail="仅发现配置，不启动未经批准的插件。"><Rows>{one.plugins.map(p=><Row key={p.id} title={p.name} sub={`${p.kind} · ${p.capabilities.join(' / ')}`} end={<Status value={p.status}/>}/>)}</Rows></Panel><Panel title="离线 AI 草稿" detail="本地上下文不会上传给模型。" action={<button className="primary" onClick={()=>launch('ai.apply')}>导入草稿</button>}><div className="actions panel-actions"><button onClick={()=>api('ai.summarize-diff').then(setAgent,handle)}>组装 Git diff 上下文</button><button onClick={()=>setAgent(two)}>会话状态</button></div></Panel></>}
         {agent&&<Panel title="离线上下文" action={<button onClick={()=>clip(JSON.stringify(agent,null,2))}>复制 JSON</button>}><pre>{JSON.stringify(agent,null,2)}</pre></Panel>}
         {validation&&<Panel title="最近操作结果" action={<button onClick={()=>setValidation(null)}>关闭</button>}><pre>{JSON.stringify(validation,null,2)}</pre></Panel>}
       </>}
     </main>
     {layout.rightOpen&&!layout.compact&&!wideTerminal&&<div className="workspace-gutter workspace-gutter-right" {...layout.gutter('right')}/>}
     <aside hidden={wideTerminal} className={cls('context','workspace-right',!layout.rightOpen&&'workspace-rail')} aria-label={rightTitle}>
-      <header className="workspace-side-head">{layout.rightOpen&&<h2>{rightTitle}</h2>}{sideButton('right',layout.rightOpen)}</header>
+      <header className="workspace-side-head">{layout.rightOpen&&<h2>{rightTitle}</h2>}{layout.rightOpen&&changeKey&&<button type="button" disabled={busy||connection!=='connected'} onClick={()=>{setBusy(true);setRefresh(v=>v+1);}}>{busy?'更新中…':'更新状态'}</button>}{sideButton('right',layout.rightOpen)}</header>
       <div id="workspace-right" hidden={!layout.rightOpen}>{changeKey?<>
               {selectedChange&&<section className="requirement-status-block"><Status value={changeStatus(selectedChange)}/><div className="requirement-progress"><strong>任务 {selectedChange.progress.completed} / {selectedChange.progress.total}</strong>{taskFile&&<PathTip paths={[taskFile]}><button onClick={()=>openDoc(taskFile)}>查看任务</button></PathTip>}</div>{selectedChange.progress.total>0&&<progress aria-label="任务进度" value={selectedChange.progress.completed} max={selectedChange.progress.total}/>}</section>}
               <section className="requirement-status-block"><h3>阶段证据</h3>{evidence?<Rows>{evidence.stages.map(s=><Row key={s.stage} title={s.stage} sub={s.summary} end={s.commit} onClick={s.path?()=>openDoc(s.path):undefined}/>)}</Rows>:<p className="muted">暂无阶段证据</p>}</section>

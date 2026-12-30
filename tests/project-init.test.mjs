@@ -73,7 +73,11 @@ test('自定义配置不改写，冲突段不覆盖，选装只新增目标工�
   const args={tools:['claude']};
   const plan=preview(args);
   assert.ok(plan.scope.notes.some(n=>n.includes('保留已存在')));
-  assert.ok(plan.files.some(f=>f.path==='.claude/skills/openspec-propose/SKILL.md'&&f.content.includes('specdesk openspec list')));
+  const guide=plan.files.find(f=>f.path==='.claude/skills/openspec-propose/SKILL.md').content;
+  assert.match(guide,/specdesk openspec list/);
+  assert.match(guide,/specdesk openspec new change/);
+  assert.match(guide,/specdesk op --list/);
+  assert.doesNotMatch(guide,/specdesk change /);
   apply(args,plan.token);
   assert.equal(read('specdesk.config.yml'),config);assert.equal(read('AGENTS.md'),malformed);
   assert.equal(read('.claude/commands/opsx/propose.md'),'# User authored');
@@ -102,18 +106,18 @@ test('CLI 可在 PATH 不含全局 OpenSpec 的环境预览与确认',t=>{
     assert.equal(result.status,0,result.stdout+result.stderr);
     return JSON.parse(result.stdout).data;
   };
-  const p=call('project','init','--skip-rules');
+  const p=call('init','--skip-rules');
   assert.ok(p.files.some(x=>x.path==='openspec/config.yaml'));
-  call('project','init','--skip-rules','--yes','--confirm',p.token);
+  call('init','--skip-rules','--yes','--confirm',p.token);
   assert.equal(fs.existsSync(abs('AGENTS.md')),false);
-  assert.equal(call('project','status').openSpecReady,true);
+  assert.equal(execute(root,'project.init.status').openSpecReady,true);
 });
 
 const prompt='确认初始化？[y/N]';
 const ptySupported=['darwin','linux'].includes(process.platform);
 function terminalInit(t,root,...args){
   const {spawn}=createRequire(import.meta.url)('node-pty');
-  const tty=spawn(process.execPath,[cli,'--repo',root,'project','init',...args],{cols:120,rows:24,cwd:root,env:process.env});
+  const tty=spawn(process.execPath,[cli,'--repo',root,'init',...args],{cols:120,rows:24,cwd:root,env:process.env});
   let output='', done=false, notify;
   tty.onData(data=>{output+=data;if(output.includes(prompt))notify?.();});
   const exited=new Promise(resolve=>tty.onExit(({exitCode,signal})=>{done=true;notify?.();resolve({exitCode,signal});}));
@@ -142,6 +146,26 @@ test('交互初始化先展示预览，确认后写入；再次运行无需确�
   assert.equal((await second.exited).exitCode,0,second.output());
   assert.match(second.output(),/没有待写入的文件/);
   assert.equal(second.output().includes(prompt),false);
+});
+
+test('init 补齐缺失治理目录，不修改已存在的文档',t=>{
+  const {root,abs,apply,write,read}=fixture(t);
+  apply();
+  const adr='openspec/specdesk/adr';
+  const architecture='openspec/specdesk/architecture/current.md';
+  write(architecture,'# Existing architecture\n');
+  fs.unlinkSync(abs(`${adr}/.gitkeep`));
+  fs.rmdirSync(abs(adr));
+  const call=(...args)=>spawnSync(process.execPath,[cli,'--repo',root,'init','--json',...args],{encoding:'utf8',timeout:10000});
+  const preview=call('--dry-run');
+  assert.equal(preview.status,0,preview.stderr);
+  const plan=JSON.parse(preview.stdout).data;
+  assert.deepEqual(plan.files.map(f=>f.path),[`${adr}/.gitkeep`]);
+  assert.equal(fs.existsSync(abs(adr)),false);
+  const confirmed=call('--yes','--confirm',plan.token);
+  assert.equal(confirmed.status,0,confirmed.stderr);
+  assert.equal(fs.existsSync(abs(`${adr}/.gitkeep`)),true);
+  assert.equal(read(architecture),'# Existing architecture\n');
 });
 
 test('交互初始化的默认、否决、EOF 和 Ctrl+C 都不写入',{skip:!ptySupported,timeout:20000},async t=>{
@@ -178,7 +202,7 @@ test('终端内显式预览不询问',{skip:!ptySupported,timeout:15000},async t
 
 test('管道里的 yes 不会批准项目初始化，脚本仅传 --yes 仍被拒绝',t=>{
   const {root,abs}=fixture(t);
-  const call=(...args)=>spawnSync(process.execPath,[cli,'--repo',root,'project','init',...args],{encoding:'utf8',input:'yes\n',timeout:10000});
+  const call=(...args)=>spawnSync(process.execPath,[cli,'--repo',root,'init',...args],{encoding:'utf8',input:'yes\n',timeout:10000});
   const preview=call();
   assert.equal(preview.status,0,preview.stderr);
   assert.match(preview.stdout,/仅预览，未写入文件/);

@@ -28,7 +28,7 @@ SpecDesk SHALL 受控补齐项目结构并保留现有文件，确认前不写�
 - **THEN** 不移动、删除或改写 `openspec/specdesk/` 中的架构、规范或 ADR。
 
 ### Requirement: 终端内确认项目初始化
-CLI SHALL 在交互终端执行默认的 `specdesk project init` 时，先显示预览，再提供同一命令内的确认。
+CLI SHALL 在交互终端执行默认的 `specdesk init` 时，先显示预览，再提供同一命令内的确认。
 
 #### Scenario: 同一命令内批准
 - **WHEN** 有待写文件且用户输入 `y` 或 `yes`

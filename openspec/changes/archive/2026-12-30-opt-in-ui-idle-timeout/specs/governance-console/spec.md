@@ -10,3 +10,7 @@
 #### Scenario: Explicit timeout
 - **WHEN** 用户指定正数秒且空闲达到该时长
 - **THEN** 服务关闭并报告空闲超时
+
+#### Scenario: Discover idle policy in command help
+- **WHEN** 用户查看 `specdesk ui --help` 或 Web 顶栏命令帮助中的 `specdesk ui`
+- **THEN** 两处均说明默认不因空闲退出，并给出显式开启空闲退出的用法

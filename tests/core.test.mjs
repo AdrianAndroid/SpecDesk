@@ -151,10 +151,11 @@ test('Git 预览、提交及对本地裸仓库的受控 push',t=>{
 });
 
 test('CLI v1 快照和错误码',t=>{
-  const {root,put}=fixture(t);put('docs/adr/0001.md','---\nstatus: accepted\n---\n# Local');
-  const call=(...args)=>spawnSync(process.execPath,[cli,'--repo',root,...args,'--json'],{encoding:'utf8'});
-  assert.deepEqual(JSON.parse(call('adr','list').stdout),{schemaVersion:1,data:[{id:'0001',title:'Local',status:'accepted',date:null,path:'docs/adr/0001.md',metadata:{status:'accepted'}}]});
-  const missing=call('doc','show','docs/no.md');assert.equal(missing.status,1);assert.equal(JSON.parse(missing.stdout).error.code,'NOT_FOUND');
+  const {root}=fixture(t);
+  const call=(...args)=>spawnSync(process.execPath,[cli,'--repo',root,'--json',...args],{encoding:'utf8'});
+  const preview=call('init','--dry-run');
+  assert.equal(preview.status,0,preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).schemaVersion,1);
   const malformed=call('not-a-command');assert.equal(malformed.status,1);assert.equal(JSON.parse(malformed.stdout).error.code,'INVALID_INPUT');
 });
 
