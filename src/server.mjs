@@ -19,12 +19,12 @@ async function body(req) {
 function send(res,status,data,type='application/json; charset=utf-8') {
   res.writeHead(status,{'Content-Type':type}); res.end(Buffer.isBuffer(data) || typeof data==='string' ? data : JSON.stringify(data));
 }
-export async function serve(root,{idleSeconds=1800,staticDir=build}={}) {
+export async function serve(root,{idleSeconds=0,staticDir=build}={}) {
   if (!fs.existsSync(path.join(staticDir,'index.html'))) fail('NOT_FOUND','Web 尚未构建，请运行 npm run build');
   const w=workspace(root); let bootstrap=nonce(), session, origin, cookieName, idle;
   const previews=new Map();
   const authorized=req=>Boolean(session && (req.headers.cookie||'').split(/;\s*/).includes(`${cookieName}=${session}`));
-  const touch=()=>{ clearTimeout(idle); if(idleSeconds>0) idle=setTimeout(()=>{server.close();server.closeIdleConnections();},idleSeconds*1000).unref(); };
+  const touch=()=>{ clearTimeout(idle); if(idleSeconds>0) idle=setTimeout(()=>{server.emit('idleTimeout');server.close();server.closeIdleConnections();},idleSeconds*1000).unref(); };
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Referrer-Policy','no-referrer');

@@ -112,16 +112,27 @@ for(const op of ['refine','review']) cmd(ai,`${op} <id>`,'组装离线变更上�
 cmd(ai,'draft-adr','组装 ADR 草稿上下文','ai.draft-adr',(_,o)=>({topic:o.topic}),[['--topic <text>','ADR 主题']]);
 cmd(ai,'summarize-diff','组装 Git diff 上下文','ai.summarize-diff'); cmd(ai.command('sessions').description('供应商会话预留'),'list','查询会话占位状态','ai.sessions.list');
 cmd(ai,'apply <draft-file>','校验并审批离线草稿 JSON','ai.apply',([file])=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{fail('INVALID_INPUT','无法读取草稿 JSON');}});
-program.command('ui').description('启动回环 HTTP 并打开浏览器').option('--no-open','不打开浏览器').option('--idle <seconds>','空闲关闭时间；0 不自动关闭','1800').action(async opts=>{
+program.command('ui').description('启动回环 HTTP 并打开浏览器').option('--no-open','不打开浏览器').option('--idle <seconds>','空闲关闭时间；0 不自动关闭','0').action(async opts=>{
   if(!/^\d+$/.test(opts.idle) || Number(opts.idle)>86400) fail('INVALID_INPUT','--idle 必须在 0 至 86400 秒之间');
-  const {server,url}=await serve(program.opts().repo,{idleSeconds:Number(opts.idle)});
-  console.log(program.opts().json?JSON.stringify(success({url,pid:process.pid})): `SpecDesk · ${url}\nPID ${process.pid} · Ctrl+C 停止`);
+  const idleSeconds=Number(opts.idle);
+  const {server,url}=await serve(program.opts().repo,{idleSeconds});
+  const policy=idleSeconds ? `空闲 ${idleSeconds} 秒后自动退出` : '空闲不自动退出';
+  let reason;
+  server.once('idleTimeout',()=>{reason='空闲超时';});
+  for(const signal of ['SIGINT','SIGTERM','SIGHUP']) {
+    process.once(signal,()=>{
+      reason ??= signal;
+      server.close();
+      server.closeAllConnections();
+    });
+  }
+  server.once('close',()=>console.error(`SpecDesk 已停止 · ${reason ?? '服务关闭'}`));
+  if(program.opts().json) console.error(policy);
+  console.log(program.opts().json?JSON.stringify(success({url,pid:process.pid})): `SpecDesk · ${url}\nPID ${process.pid} · ${policy} · Ctrl+C 停止`);
   if(opts.open) {
     const command=process.platform==='darwin'?'open':process.platform==='linux'?'xdg-open':null;
     if(command) { const r=run(process.cwd(),command,[url],{strict:false}); if(r.exitCode!==0) console.error('浏览器未能打开，请手动访问上面的地址。'); }
   }
-  process.once('SIGINT',()=>{server.close();server.closeAllConnections();});
-  process.once('SIGTERM',()=>{server.close();server.closeAllConnections();});
 });
 program.action(()=>invoke('overview',{}));
 try { await program.parseAsync(process.argv); }
